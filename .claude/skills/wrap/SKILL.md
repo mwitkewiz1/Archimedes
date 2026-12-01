@@ -36,6 +36,6 @@ Big growth is the Borg's job (skill borg), not this one; never trim to make room
 
 8. **Reply in the temper** (house.md). Lead with what's done, sized to the job. Then only what
    needs him, each question with your default. No recap, no file list. Night mode: the last
-   reply is the ANSWER FIRST lines of wip/nightagent-N.md.
+   reply is the ANSWER FIRST lines of the night report (the card's `Night report:` path).
 
 If the prompt line said the context is too big, wrap now and tell him to start a fresh session.

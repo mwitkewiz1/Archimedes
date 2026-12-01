@@ -5,185 +5,17 @@
 // --deep also asks git history which code names left the code (slower; the start digest never runs it).
 // --skip adds to the card's "Borg skip:" line, for a repo whose card has none yet.
 // Node 24, no dependencies, Windows and Linux. A finding is work to move, never a size rule.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Internal tuning: when a note is worth the Borg's time. Never printed as a rule.
-const GROW = 2000, STALE_DAYS = 30, SPLIT_TOPICS = 5, SPLIT_SPARE = 10000, BIG_SECTION = 16000, NEAR = 0.6, WORDS = 8;
-const FAR = 20, CODE_MAX = 2 << 20, IDS_PER_PASS = 150;
-const SHOW = 15; // text output only: notes listed per kind per file before "… N more"
-export const KINDS = ['history', 'duplicate', 'status', 'ruling', 'dead-name', 'board', 'growth', 'split'];
-const HOME = {
-  history: 'git (the commit says it), or _archive/ word for word with a pointer',
-  duplicate: 'one home, a pointer elsewhere',
-  status: 'the board, wip.md',
-  ruling: 'a row in docs/decisions.md, his words',
-  'dead-name': 'fix it from the code, or ask him once',
-  board: 'delete it (git keeps it), or ask him once',
-  growth: 'each new note to its home (the table in house.md)',
-  split: 'its own docs/<topic>.md, listed in the card',
-};
-const CODE = /\.(?:m?js|cjs|jsx?|tsx?|py|cs|swift|kt|java|go|rs|c|cc|cpp|h|hpp|m|mm|rb|php|sh|ps1|gd|lua|html?|css|shader|hlsl)$/i;
-// Text the code names live in besides code: Unity scenes and assets, settings files.
-const CODE_TEXT = /\.(?:asset|unity|prefab|json|ya?ml|xml|plist|gradle|csproj|asmdef|uxml|uss|inputactions|toml|ini|cfg)$/i;
-const CODE_SPECS = ['*.cs', '*.js', '*.mjs', '*.cjs', '*.ts', '*.tsx', '*.jsx', '*.py', '*.swift', '*.kt', '*.java', '*.go', '*.rs',
-  '*.c', '*.cc', '*.cpp', '*.h', '*.hpp', '*.m', '*.mm', '*.rb', '*.php', '*.sh', '*.ps1', '*.gd', '*.lua', '*.html', '*.css', '*.shader', '*.hlsl'];
-const EXT = /\.(?:md|txt|m?js|cjs|jsx?|tsx?|json|html?|css|ya?ml|sh|ps1|py|cs|swift|gd|csv|svg|png|jpe?g|blend|docx|xlsx|webmanifest)$/i;
-// Names that look like files but no code holds: keys, certificates, build outputs, media.
-const NOTCODE = /\.(?:key|pem|p12|p8|cer|crt|mobileprovision|keystore|jks|plist|asset|unity|prefab|meta|zip|log|bak|env|lock|tmp|dll|so|exe|apk|aab|ipa|pdf|mp3|wav|ogg|mp4|ttf|otf|woff2?)$/i;
-const SKIP = /(?:^|\/)(?:_?archive[^/]*|node_modules|vendor|third_?party|packages|library|sandbox|scratch|te?mp|logs?|worktrees|app|\.git|\.github)(?:\/|$)/i;
-const NOTDOC = /^(?:CHANGELOG|LICENSE|NOTICE|COPYING|CODE_OF_CONDUCT|SECURITY)\b/i;
-const TAG = /\[(?:matthew|confirmed|lesson|claude)\b[^\]]*\]|\[check [^\]]*\]/i, ROW = /^- 20\d\d/;
-const STOP = new Set(('that this with from what when where which there their they them then than have been were will ' +
-  'would could should into only also each every about after before over under more most some such just your ' +
-  'yours here does done make made said says call ruling owner matthew his him he the and for not but').split(' '));
-
-// ---------- plumbing ----------
-function run(cmd, args, cwd, o = {}) {
-  const r = spawnSync(cmd, args, { cwd, input: o.input, encoding: o.raw ? undefined : 'utf8', maxBuffer: 1 << 30, windowsHide: true });
-  return { ok: r.status === 0, out: r.stdout ?? '', err: r.stderr ?? '' };
-}
-const git = (cwd, ...a) => { const r = run('git', a, cwd); return r.ok ? r.out.replace(/\s+$/, '') : null; };
-const lf = s => String(s ?? '').replace(/\r\n/g, '\n');
-const bytes = s => Buffer.byteLength(lf(s), 'utf8');
-const clip = (s, n) => (s.length <= n ? s : s.slice(0, Math.max(0, n - 1)) + '…');
-const n0 = n => n.toLocaleString('en-US');
-const kb = n => `${Math.max(1, Math.round(n / 1000))} KB`;
-const words = s => lf(s).toLowerCase().replace(/[`*_~>#|]/g, ' ').replace(/[^\p{L}\p{N}' ]+/gu, ' ').split(/\s+/).filter(Boolean);
-const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const globRe = g => new RegExp('^' + g.split(/(\*\*\/?|\*)/).map(p => (p === '**/' ? '(?:.*/)?' : p === '**' ? '.*' : p === '*' ? '[^/]*' : escRe(p))).join('') + '$');
-
-// Live = every tracked or new .md, plus CLAUDE/AGENTS .txt, outside archives, scratch, vendored code and the
-// card's "Borg skip:" list (data folders, files that are his own).
-export function isLive(f, skip = []) {
-  if (SKIP.test(f) || NOTDOC.test(path.posix.basename(f)) || skip.some(r => r.test(f))) return false;
-  return /\.md$/i.test(f) || /(?:^|\/)(?:CLAUDE|AGENTS)\.txt$/i.test(f);
-}
-// "Borg skip: players/ leagues/ Witkewiz.md" anywhere in the card (or --skip on the command line): folders end
-// in /, globs may use *.
-function skipList(read, extra = '') {
-  const lists = [extra];
-  for (const f of ['CLAUDE.md', 'AGENTS.md']) for (const m of lf(read(f)).matchAll(/^\s*(?:[-*]\s+)?Borg skip:\s*(.+)$/gim)) lists.push(m[1]);
-  return lists.flatMap(s => s.replace(/\s*\[[^\]]*\]\s*$/, '').split(/[\s,;]+/)).map(g => g.replace(/[`'"]/g, '').replace(/^\.\//, ''))
-    .filter(p => p && !/^none$/i.test(p)).map(p => globRe(p.endsWith('/') ? p + '**' : p));
-}
-function role(f) {
-  if (f === 'wip.md') return 'board';
-  if (/^(?:CLAUDE|AGENTS)\.md$/i.test(f)) return 'card';
-  if (/(?:^|\/)(?:CLAUDE|AGENTS)\.txt$/i.test(f)) return 'catchall';
-  if (/(?:^|\/)decisions[^/]*\.md$/i.test(f)) return 'decisions';
-  if (f === '.claude/rules/house.md') return 'house';
-  if (f.startsWith('.claude/rules/') || /\/(?:CLAUDE|AGENTS)\.md$/i.test(f)) return 'area';
-  if (/^\.(?:claude|cursor)\/skills\//.test(f)) return 'skill';
-  if (f.startsWith('wip/')) return 'brief';
-  if (/^README\.md$/i.test(f)) return 'readme';
-  return 'ref';
-}
-// Which copy of a duplicate is the home: the most specific file wins; a catch-all file never does.
-const RANK = ['decisions', 'area', 'ref', 'house', 'card', 'skill', 'brief', 'board', 'readme', 'catchall'];
-
-function tree(root) {
-  const r = run('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root);
-  const files = [...new Set(r.out.split('\0').filter(Boolean))].filter(f => fs.existsSync(path.join(root, f)));
-  const cache = new Map();
-  const read = f => {
-    if (!cache.has(f)) { let s = null; try { s = lf(fs.readFileSync(path.join(root, f), 'utf8')); } catch {} cache.set(f, s); }
-    return cache.get(f);
-  };
-  return { files, read };
-}
-function readAt(root, sha, files) {
-  const map = new Map();
-  if (!files.length) return map;
-  const r = run('git', ['cat-file', '--batch'], root, { raw: true, input: files.map(f => `${sha}:${f}`).join('\n') + '\n' });
-  const buf = r.out; let i = 0;
-  for (const f of files) {
-    const nl = buf.indexOf(10, i);
-    if (nl < 0) break;
-    const head = buf.toString('utf8', i, nl); i = nl + 1;
-    if (/ missing$/.test(head)) continue;
-    const size = +head.split(' ')[2];
-    map.set(f, lf(buf.toString('utf8', i, i + size)));
-    i += size + 1;
-  }
-  return map;
-}
-
-// A log section: its heading says status, history, changelog, builds or log. It is noted once, at the heading.
-// The heading's numbering and emoji ("## 12. Session log") don't count.
-const LOGRE = /^(?!.*\bdecision)(?:(?:Status(?!\s*(?:&|and)\s)|Change ?log|History|Updates?|Updated)\b|(?:[\w'’ -]{0,40}\s)?(?:Change ?log|History|Log|Builds|Build log)\**\s*(?:\([^)]*\))?\s*$)/i;
-const LOGHEAD = { test: t => /^#{1,6}\s/.test(t) && LOGRE.test(t.replace(/^#{1,6}\s+/, '').replace(/^[^A-Za-z]+/, '')) };
-// Lines of a doc, with what never counts as prose (frontmatter, fenced code), each heading's level and size,
-// and for a line inside a log section, that section's heading line (log).
-function lines(text) {
-  const L = lf(text).split('\n'), out = [], stack = [], open = [];
-  let fence = false, front = L[0] === '---';
-  L.forEach((raw, i) => {
-    const t = raw.trim();
-    let skip = fence || front;
-    if (front && i > 0 && t === '---') front = false;
-    if (/^(```|~~~)/.test(t)) { fence = !fence; skip = true; }
-    const h = !skip && /^(#{1,6})\s+\S/.exec(t), lv = h ? h[1].length : 0;
-    if (h) {
-      while (stack.length && stack.at(-1).lv >= lv) stack.pop();
-      while (open.length && open.at(-1).head >= lv) open.pop().end = i;
-    }
-    const l = { n: i + 1, raw, t, skip, head: lv, log: stack.find(s => s.log)?.n ?? 0, start: i, end: L.length };
-    if (h) { stack.push({ lv, n: i + 1, log: LOGHEAD.test(t) }); open.push(l); }
-    out.push(l);
-  });
-  const cum = [0];
-  for (const l of out) cum.push(cum.at(-1) + bytes(l.raw) + 1);
-  for (const l of out) if (l.head) l.size = cum[l.end] - cum[l.start];
-  return out;
-}
-// Paragraphs and bullets (a bullet keeps its continuation lines). Headings, tables and rules stand apart;
-// lines inside a log section are left to the note at its heading.
-const blocks = (L, logToo = false) => units(L).filter(u => !u.table && (logToo || !u.lines[0].log))
-  .map(u => ({ n: u.lines[0].n, text: u.lines.map(l => l.t).join(' ').replace(/^(?:[-*+]|\d+\.)\s+/, '') }));
-// Prose without tags (a date right after a tag belongs to it), code spans, link targets and URLs.
-const bare = t => t.replace(/\[[^\]]*\](?:\([^)]*\))?(?:\s*\d{4}-\d\d-\d\d)?/g, ' ').replace(/`[^`]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ');
-// The same, blanked in place (every offset still points at the same character).
-const blank = (s, re) => s.replace(re, m => m.replace(/[^\n]/g, ' '));
-const unCode = s => blank(blank(s, /`[^`\n]*`|https?:\/\/\S+/g), /\]\([^)\n]*\)/g);
-const QUOTE = /["“][^"”]{0,600}["”]/g, spans = (s, re) => [...s.matchAll(re)].map(m => [m.index, m.index + m[0].length]);
-const within = (rs, i) => rs.some(([a, b]) => i >= a && i < b);
-const TODAY = new Date().toISOString().slice(0, 10);
-const plan = l => /^\s*[-*+] \[[ xX]\]/.test(l.raw), table = l => /^\|/.test(l.t);
-const POINTER = /(?:^|[\s(`"'])_?archive\/\S/i;
-// A sentence that says a name went: deleted, renamed, absorbed, moved from, left the disk, no longer, used to, was.
-const GONE = /\b(?:delet(?:e[sd]?|ing)|remov(?:e[sd]?|ing)|retir(?:e[sd]?|ing)|archiv(?:e[sd]?|ing)|renam(?:e[sd]?|ing)|absorb(?:s|ed)?|dropped|superseded|replaced|gone|former(?:ly)?|previously|moved (?:here |in |out )?from|(?:merged|folded) into|left the (?:disk|repo|code|tree|project)|(?:does|did) ?n[o']t exist|no longer|(?<!\b(?:is|are|be|been|being|gets?|got|was|were)\s)used to|was|were)\b/i;
-const WENT = /\b(?:deleted|removed|retired|archived|dropped|superseded|replaced|gone|no longer exists?)\b/i;
-// Units: a paragraph, or a bullet with its wrapped lines; a nested bullet keeps its parent bullet as top; a table
-// row stands alone. text is the raw lines joined by \n, at[k] where line k starts in it.
-function units(L) {
-  const out = []; let cur = null, top = null;
-  for (const l of L) {
-    if (!l.t || l.skip || l.head || /^-{3,}$/.test(l.t)) { cur = top = null; continue; }
-    const bullet = /^(?:[-*+]|\d+\.)\s/.test(l.t), ind = l.raw.search(/\S/);
-    if (table(l) || bullet || !cur || cur.table) {
-      out.push(cur = { lines: [], table: table(l) });
-      cur.top = bullet && ind > 0 && top ? top : cur.table ? ((top = null), cur) : (top = cur);
-    }
-    cur.lines.push(l);
-  }
-  for (const u of out) {
-    let o = 0; u.at = u.lines.map(l => (o += l.raw.length + 1) - l.raw.length - 1); u.text = u.lines.map(l => l.raw).join('\n');
-  }
-  return out;
-}
-const lineAt = (u, i) => u.lines[u.at.findLastIndex(a => a <= i)];
-// The sentence around offset i: ends at . ! ? before a space, at "; ", or where a nested bullet starts.
-function sentence(s, i) {
-  let a = 0, b = s.length;
-  for (const m of s.matchAll(/[.!?](?=[*_"”')\]]*(?:\s|$))|;\s|\n(?=\s*(?:[-*+]|\d+\.)\s)/g)) {
-    const e = m.index + m[0].length;
-    if (e <= i) a = e; else if (m.index >= i) { b = m.index; break; }
-  }
-  return s.slice(a, b);
-}
+import {
+  BIG_SECTION, CODE, CODE_MAX, CODE_SPECS, CODE_TEXT, EXT, FAR, GONE, GROW, HOME, IDS_PER_PASS, KINDS, LOGHEAD, NEAR, NOTCODE,
+  POINTER, QUOTE, RANK, ROW, SHOW, SPLIT_SPARE, SPLIT_TOPICS, STALE_DAYS, STOP, TAG, TODAY, WENT, WORDS,
+  bare, blank, blocks, bytes, clip, git, isLive, kb, lf, lineAt, lines, n0, plan, readAt, role, run, sentence, skipList,
+  spans, table, tree, unCode, units, within, words,
+} from './borg-text.mjs';
+export { KINDS, isLive };
 
 // ---------- detectors ----------
 // A dated event is history; a date that only says who or when a fact was read (provenance) is not.
@@ -601,6 +433,8 @@ export function detect(root, o = {}) {
     out.push({ kind, file, line, text, home });
   };
   const skip = skipList(t.read, o.skip), live = f => isLive(f, skip);
+  // "- Board: sections" on the card: the repo's board keeps its own shape and marks (ruled 2026-11-07), so no board notes.
+  const ownBoard = /^- Board:\s*sections\b/im.test(lf(t.read('CLAUDE.md') ?? ''));
   const docs = t.files.filter(live).sort().map(f => [f, lines(t.read(f) ?? '')]), size = new Map(docs.map(([f]) => [f, bytes(t.read(f))]));
   const rows = docs.filter(([f]) => role(f) === 'decisions').flatMap(([f]) => lf(t.read(f)).split('\n').filter(l => ROW.test(l)))
     .map(l => { const w = words(l); return { flat: w.join(' '), set: new Set(w) }; });
@@ -611,11 +445,12 @@ export function detect(root, o = {}) {
     // No decisions file: the rulings in prose are one question for him (where rulings live), not one note each.
     step(() => { for (const p of rulings(f, L, rows, rows.length > 0)) if (rows.length) add('ruling', ...p); else prose.push(p); });
     step(() => status(f, L, add));
-    if (role(f) === 'board') step(() => board(root, f, L, add));
+    if (role(f) === 'board' && !ownBoard) step(() => board(root, f, L, add));
   }
   // A Decisions section somewhere ("## Decisions", "## Locked Design Decisions") is a home the repo chose, as split()
-  // reads it: that question is answered.
-  if (prose.length && !docs.some(([, L]) => L.some(l => l.head > 1 && /\bdecisions?\b/i.test(l.t)))) {
+  // reads it, and so is a card line "- Rulings: <home>", once he has said where they live: that question is answered.
+  const homed = docs.some(([f, L]) => L.some(l => (l.head > 1 && /\bdecisions?\b/i.test(l.t)) || (role(f) === 'card' && /^\s*-\s+Rulings:\s*\S/i.test(l.t))));
+  if (prose.length && !homed) {
     const card = docs.find(([f]) => role(f) === 'card')?.[0] ?? docs[0][0];
     add('ruling', card, 0, `${prose.length} rulings sit in prose across ${new Set(prose.map(p => p[0])).size} docs, and no decisions file holds them`,
       'ask him once where rulings live; never create a .md he did not name');
