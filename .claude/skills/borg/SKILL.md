@@ -7,6 +7,8 @@ description: Assimilate the docs' growth in this repo. Use when Matthew says "as
 
 Docs grow while work happens; that is fine. This job puts the growth where it belongs.
 It is its own job, never run inside another. Every fact stays; only its place changes.
+It assimilates: history to git or _archive word for word, duplicates to one home, status to the board, rulings to decisions, gotchas to area notes, stale names fixed or asked, broad files split by topic. It keeps every fact; protected lines move, never vanish.
+A card line `Borg skip: <folder/> <file>` keeps data folders and files that are his own out of its reach. `- Board: sections` keeps a board in its own shape: the digest lists its headings, and neither the checks nor the Borg reshape it.
 
 1. **Find the work.** `node .claude/borg.mjs detect --deep`. Each note names a file, a line and
    its home. Nothing found: say so in a line and stop. Check `git status` too: a file another

@@ -1,27 +1,36 @@
 #!/usr/bin/env node
-// .claude/house.mjs: the house kit. Modes: start | prompt | cooler (the pre-push check; gate is its old name) | check | prove (the self test: .claude/prove.mjs).
-// Node 24, no dependencies, Windows and Linux. Text is read CRLF->LF. No size blocks anything: growth is the
+// .claude/house.mjs: the house kit. Modes: start | prompt | compact (PreCompact: saves the job's bookmark) | commit (the pre-commit check) | cooler (the pre-push check; gate is its old name) | check | prove (the self test: .claude/prove.mjs).
+// Node 24, no dependencies, Windows and Linux. Text is read CRLF->LF. No prose size blocks anything: growth is the
 // Borg's work (.claude/borg.mjs, its own job); the digest only says when it has some.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { caps, hisWords, limits, secrets } from './laws.mjs'; // B8's raises, B10 and B11, beside this file for its line limit
 
-const KIT = 'house v5';
+const KIT = 'house v6';
 const DIGEST = 3000, NEXT = 1500, METER = 300000; // the digest's own output caps and the context meter; never rules
 const PROSE = /\.(md|txt|markdown|rst)$/i;
 const TEXT = /\.(md|txt|markdown|rst|js|mjs|cjs|json|html?|css|ya?ml|sh|csv|svg|xml|webmanifest)$|(^|\/)[^./]+$/i;
+const CODE = /\.(?:m?js|cjs|jsx?|tsx?|py|cs|swift|kt|java|go|rs|c|cc|cpp|h|hpp|rb|php|sh|ps1|gd|lua|shader|hlsl)$/i, LIMIT = 600;
 const DEC = /^docs\/decisions[^/]*\.md$/i, ROW = /^- 20\d\d/;
-const TAG = /\[(matthew|confirmed|lesson)|\[check /, TAGEND = /\[(?:matthew|confirmed|lesson|check)\b[^\]]*\]\s*$/;
+const TAG = /\[(?:matthew|confirmed|lesson)(?! date\])|\[check /, TAGEND = /\[(?:matthew|confirmed|lesson|check)\b[^\]]*\]\s*$/;
 const BREAK = /^(?:[-*+] |\d+\. |#|\||---|```)/; // lines that never start or join a plain paragraph
 const KEBAB = '[a-z0-9]+(?:-[a-z0-9]+)*';
-const ALLOWED = new RegExp(`^(?:CLAUDE\\.md|README\\.md|wip\\.md|wip/${KEBAB}\\.md|docs/${KEBAB}\\.md|_archive/.+` +
+const ALLOWED = new RegExp(`^(?:CLAUDE\\.md|README\\.md|wip\\.md|wip/${KEBAB}\\.md|docs/${KEBAB}\\.md|_[Aa]rchive/.+` +
   `|\\.claude/rules/${KEBAB}\\.md|\\.claude/skills/${KEBAB}/SKILL\\.md)$`);
 const BOARD = ['Next', 'Needs Matthew', 'On the floor', 'Open'];
-const MODES = { start, prompt, cooler: gate, gate, check, prove };
-// His overrule path: only his explicit words to overrule the Cooler skip it, for that one push (decisions, area house, 2026-10-18).
-const OVERRULE = "the Cooler: only Matthew's explicit words to overrule the Cooler skip it, for that one push: git -c core.hooksPath=no-hooks push;" +
-  ' then say plainly that it was skipped and run the Checks by hand. A plain order, a button or your own judgment never skips it; never --no-verify.';
+// "- Board: sections": the repo keeps its own board shape (headed sections; BoltSense's, ruled 2026-11-07), so the
+// digest lists its headings and nothing checks it against BOARD. "- Historian: own" / "- Librarian: own": the repo's Commit-check runs its own.
+const ownBoard = c => /^sections\b/i.test(c.board ?? ''), own = (c, k) => /^own\b/i.test(c[k] ?? '');
+const MODES = { start, prompt, compact, commit, cooler: gate, gate, check, prove };
+const COMMIT_MS = 2 * 60 * 1000; // a Commit-check is a fast guard; a slow one is unverified here, and the Cooler still runs at push
+// Only his explicit words to overrule the Cooler skip it, for that one push or commit (decisions, area house, 2026-10-18).
+// A refusal states that rule and never how to skip it: what prints in front of an agent at the moment it is blocked is a way round.
+const overrule = act => `the Cooler: only Matthew's explicit words to overrule the Cooler skip it, for that one ${act}.` +
+  ' If he says them, say plainly that it was skipped and run the Checks by hand. A plain order, a button or your own judgment never skips it; never --no-verify.';
 
 const lf = s => String(s ?? '').replace(/\r\n/g, '\n');
 const norm = s => String(s).replace(/\s+/g, ' ').trim();
@@ -37,15 +46,18 @@ function run(cmd, args, cwd, o = {}) {
   return { ok: r.status === 0, code: r.status, out: r.stdout ?? '', err: r.stderr ?? '', timedOut: r.error?.code === 'ETIMEDOUT' };
 }
 function git(cwd, ...a) { const r = run('git', a, cwd); return r.ok ? r.out.replace(/\s+$/, '') : null; }
-
-function readStdin() {
-  try { if (process.stdin.isTTY) return ''; } catch { return ''; }
+function readStdin() { // the Cooler's ref list: git closes stdin
+  if (process.stdin.isTTY) return '';
   const chunks = [], buf = Buffer.alloc(65536), until = Date.now() + 5000;
   for (let n = 1; n;) {
     try { n = fs.readSync(0, buf, 0, buf.length, null); } catch (e) { if (e.code === 'EAGAIN' && Date.now() < until) continue; break; }
     if (n) chunks.push(Buffer.from(buf.subarray(0, n)));
   }
   return Buffer.concat(chunks).toString('utf8');
+}
+function hookInput(ms = 1500) { // a hook writes JSON and closes stdin; a shell may leave it open: stop at JSON, end or 1.5s
+  return process.stdin.isTTY ? Promise.resolve({}) : new Promise(done => { let s = '', t; const end = () => { clearTimeout(t); process.stdin.destroy(); done(json(s)); };
+    t = setTimeout(end, ms); process.stdin.setEncoding('utf8').on('data', d => { s += d; if (JSON.stringify(json(s)) !== '{}') end(); }).on('end', end).on('error', end); });
 }
 function json(s) { try { return JSON.parse(s.replace(/^\uFEFF/, '')) || {}; } catch { return {}; } }
 
@@ -66,7 +78,7 @@ function workTree(root) {
 function commitTree(root, sha) {
   const ls = run('git', ['ls-tree', '-r', '-z', '--name-only', sha], root);
   const files = ls.ok ? ls.out.split('\0').filter(Boolean) : [];
-  const want = files.filter(f => TEXT.test(f) && !f.includes('\n')), map = new Map();
+  const want = files.filter(f => (TEXT.test(f) || CODE.test(f)) && !f.includes('\n')), map = new Map();
   if (want.length) {
     const r = run('git', ['cat-file', '--batch'], root, { raw: true, input: want.map(f => `${sha}:${f}`).join('\n') + '\n' });
     const buf = r.out; let i = 0;
@@ -134,10 +146,10 @@ function scope(text) {
 function card(text) {
   const c = { checks: null, push: null, named: null, public: false, oldBudget: false, globs: [], count: {} };
   for (const u of units(text ?? '')) {
-    const m = /^- (Checks|Push|Budget|Named|Public): (.*)$/.exec(u.text);
+    const m = /^- (Checks|Commit-check|Push|Budget|Named|Public|Board|Historian|Librarian|Night report): (.*)$/.exec(u.text);
     if (!m) continue;
     if (m[1] === 'Budget') { c.oldBudget = true; continue; }
-    const v = m[2].replace(/(?:\s*\[(?:matthew|confirmed|check|lesson|claude)\b[^\]]*\])+\s*$/, '').trim();
+    const v = m[2].replace(/(?:\s*\[(?:matthew|confirmed|check|lesson|claude|proposed)\b[^\]]*\])+\s*$/, '').trim();
     c.count[m[1]] = (c.count[m[1]] || 0) + 1;
     if (m[1] === 'Public') { c.public ||= /^yes\b/i.test(v); continue; }
     c[m[1].toLowerCase()] ??= v;
@@ -147,6 +159,8 @@ function card(text) {
   }
   return c;
 }
+// Where a night run writes its report: the card's "- Night report: <path>" line, else the kit's wip/ path.
+const nightReport = c => (c['night report'] ?? '').replace(/[`'"]/g, '').trim() || 'wip/nightagent-N.md';
 
 // ---------- laws ----------
 function laws(t, root, reported = false) {
@@ -204,6 +218,31 @@ function privateHits(local, base, names) {
   return out;
 }
 
+// B8: his 600-line limit on code files (house.md, Who decides). A push is refused only when it makes it worse: a code
+// file crosses its limit, or one already past it grows. Files already over are reported until split. The card's
+// "Borg skip:" folders and files and vendored code have none; a card rule of his raises one (laws.mjs reads the raises).
+// Every exemption prints in the digest and at each push, as Dredd prints
+// its own: "an invisible exemption is indistinguishable from a hole".
+const lineCount = s => (s ? lf(s).replace(/\n$/, '').split('\n').length : 0);
+function exemptions(cardText) {
+  const { skip, raised } = limits(cardText), named = card(cardText).named, out = [];
+  if (named && !/^none$/i.test(named)) out.push(`Named ${named}`);
+  if (skip.length) out.push(`Borg skip ${skip.join(' ')}`);
+  if (raised.size) out.push(`raised ${[...raised].map(([f, n]) => (n === Infinity ? `${f}, no limit` : `${f} to ${n}`)).join(', ')}`);
+  return out.length ? out.join(' · ') : '';
+}
+function overLimit(local, base) {
+  const cap = caps(local.read('CLAUDE.md'), LIMIT), out = [];
+  for (const f of local.files.filter(f => CODE.test(f))) {
+    const n = lineCount(local.read(f)), max = cap(f), was = base ? lineCount(base.read(f)) : n;
+    if (n <= max) continue;
+    out.push({ law: 'B8 line limit', file: f, what: `${n} lines, over ${max}${was > max && was !== n ? ` (was ${was})` : ''}`,
+      fix: 'split it by topic under the limit; only Matthew raises one: a card line "- Owner raised: <file> to <n>" in his words',
+      block: was <= max || n > was, key: `B8|${f}` });
+  }
+  return out;
+}
+
 // Reported, never blocking. History markers, dead names and long decision rows went to the Borg (borg.mjs);
 // what is left here is the shape of the card and the board, and code no area note covers.
 function reportedLaws(t, root, c, rules, add) {
@@ -216,7 +255,7 @@ function reportedLaws(t, root, c, rules, add) {
     for (const h of ['Rules', 'Where things live']) if (!s.has(h)) bad.push(['CLAUDE.md', `no ## ${h}`, 'add the heading']);
     for (const k of ['Checks', 'Push', 'Named']) if (c[k.toLowerCase()] == null) bad.push(['CLAUDE.md', `no "- ${k}:" line`, 'add it under ## Rules']);
     if (c.oldBudget) bad.push(['CLAUDE.md', 'the "- Budget:" line is no longer used (no size blocks anything)', 'remove it; it is a protected line, so move it whole to _archive/']);
-    const loose = items(s.get('Rules')).filter(u => !/^- (?:Named|Budget|Borg skip|Public): /.test(u.text) &&
+    const loose = items(s.get('Rules')).filter(u => !/^- (?:Named|Budget|Borg skip|Public|Board|Historian|Librarian): /.test(u.text) &&
       !/\[(?:matthew|confirmed) \d{4}-\d{2}-\d{2}\]|\[check tests\/[^\]]+\]/.test(u.text));
     if (loose.length) bad.push(['CLAUDE.md', `${plural(loose.length, 'rule')} without a tag, first "${clip(loose[0].text, 50)}"`, 'tag it [matthew date], [confirmed date] or [check tests/<file>]']);
     for (const f of t.files) if (/^docs\/[^/]+\.md$/.test(f) && !where.includes(f)) bad.push(['CLAUDE.md', `${f} is not in Where things live`, 'add one row for it']);
@@ -224,7 +263,7 @@ function reportedLaws(t, root, c, rules, add) {
     if (/\.claude\/rules\/(?!house\.md)/.test(where)) bad.push(['CLAUDE.md', 'lists an area note', 'drop the row; area notes load by themselves']);
   }
   const bt = t.read('wip.md');
-  if (bt != null) {
+  if (bt != null && !ownBoard(c)) {
     const s = sections(bt);
     for (const h of BOARD) if (!s.has(h)) bad.push(['wip.md', `no "## ${h}" heading`, 'add it; headings are exact']);
     const odd = items(s.get('Needs Matthew')).find(u => !/^- N\d+ .*default:/i.test(u.text));
@@ -232,7 +271,7 @@ function reportedLaws(t, root, c, rules, add) {
     const oddOpen = items(s.get('Open')).find(u => !/^- \*\*.+?\*\* \[\d{4}-\d{2}-\d{2}\] → \S/.test(u.text));
     if (oddOpen) bad.push(['wip.md', `Open item off shape: "${clip(oddOpen.text, 50)}"`, 'shape: - **title** [date] → home']);
     // Done marks on the board are the Borg's (board notes); these two are computed facts written by hand.
-    const marks = [[/^\W*(?:last )?updated\b.{0,12}\d/i, 'an "Updated <date>" line'], [/\bapp (?:version )?v?\d+\b|\b[a-z]+-v\d+\b/i, 'an app-version line']];
+    const marks = [[/^\W*(?:last )?updated\b.{0,12}\d/i, 'an "Updated <date>" line'], [/\bapp (?:version )?v?\d+\b|(?<![\w/.-])(?!house-v)[a-z]+-v\d+\b(?![\w.-])/i, 'an app-version line']];
     for (const [re, what] of marks) {
       const i = lf(bt).split('\n').findIndex(l => re.test(l));
       if (i >= 0) bad.push(['wip.md', `${what} at line ${i + 1}`, 'delete it; the digest computes the date and the version']);
@@ -247,7 +286,8 @@ function reportedLaws(t, root, c, rules, add) {
 
 function findings(root) {
   const W = workTree(root), head = git(root, 'rev-parse', '--verify', '-q', 'HEAD');
-  const all = [...laws(W, root, true), ...(head ? lost(commitTree(root, head), W) : [])], names = card(W.read('CLAUDE.md')).public ? privateNames() : null;
+  const base = head ? commitTree(root, head) : null;
+  const all = [...laws(W, root, true), ...(base ? lost(base, W) : []), ...overLimit(W, base)], names = card(W.read('CLAUDE.md')).public ? privateNames() : null;
   if (names) all.push(...privateHits(W, null, names));
   return { W, all: all.sort((a, b) => (b.block - a.block) || a.law.localeCompare(b.law)) };
 }
@@ -255,7 +295,7 @@ function findings(root) {
 // ---------- start: SessionStart digest ----------
 async function start() {
   try {
-    const inp = json(readStdin()), cwd = typeof inp.cwd === 'string' && inp.cwd ? inp.cwd : process.cwd();
+    const inp = await hookInput(), cwd = typeof inp.cwd === 'string' && inp.cwd ? inp.cwd : process.cwd();
     const root = git(cwd, 'rev-parse', '--show-toplevel') || git(process.cwd(), 'rev-parse', '--show-toplevel');
     if (!root) { process.stdout.write(`house: ${cwd} is not in a git repo; no digest.\n`); return; }
     const notes = [];
@@ -265,7 +305,7 @@ async function start() {
     if (source === 'startup') try { pull(root, dirs, linked, notes); } catch (e) { notes.push(`pull: ${e.message}`); }
     // After the pull, so the session whose pull first brings .githooks/ turns the Cooler on.
     try { hooksPath(root, dirs, linked, notes); } catch (e) { notes.push(`hooksPath: ${e.message}`); }
-    process.stdout.write(digest(root, notes, await borgWork(root)) + '\n');
+    process.stdout.write(digest(root, notes, await borgWork(root)) + '\n' + (source === 'compact' ? (await import('./compact.mjs')).bookmark(root, inp.session_id, { clip }) : ''));
   } catch (e) {
     process.stdout.write(`house: digest failed: ${e.message}\n`);
   }
@@ -318,22 +358,25 @@ function digest(root, notes, borg = 0) {
     const r = findings(root), nb = r.all.filter(f => f.block).length; W = r.W;
     P(r.all.length ? `Findings: ${r.all.length} (${nb} blocking). Worst: ${show(r.all[0])}` : 'Findings: none.', Infinity);
   });
+  safe('Exempt', () => { const x = exemptions((W ??= workTree(root)).read('CLAUDE.md')); if (x) P(`Exempt: ${x}.`, 400, 1); });
   if (typeof borg === 'string') P(`Borg: ${borg}.`, 160);
   else if (borg > 0) P(`Borg: ${plural(borg, 'note')} to assimilate (say "assimilate").`, 120);
   W ??= workTree(root);
   const bt = W.read('wip.md');
   if (bt == null) P('Board: no wip.md.', 40); else s = sections(bt);
-  if (bt != null && !BOARD.every(h => s.has(h))) P(`Board headings missing: ${BOARD.filter(h => !s.has(h)).join(', ')}.`, 120);
-  safe('Needs', () => {
+  const own = bt != null && ownBoard(card(W.read('CLAUDE.md'))), kit = (name, fn) => { if (!own) safe(name, fn); };
+  if (own) P(`Board, its own shape (${plural(s.size, 'section')}; open wip.md for any):\n` + [...s.keys()].map(h => '- ' + clip(h, 110)).join('\n'), NEXT + 60, 4);
+  else if (bt != null && !BOARD.every(h => s.has(h))) P(`Board headings missing: ${BOARD.filter(h => !s.has(h)).join(', ')}.`, 120);
+  kit('Needs', () => {
     const n = items(s.get('Needs Matthew'));
     P(n.length ? 'Needs Matthew:\n' + n.map(u => clip(u.text, 200)).join('\n') : 'Needs Matthew: none.', 1030, 2);
   });
-  safe('On the floor', () => {
+  kit('On the floor', () => {
     const f = items(s.get('On the floor')), d = u => (/\[(\d{4}-\d{2}-\d{2})\]/.exec(u.text) || [])[1] || '9999';
     const old = [...f].sort((a, b) => d(a).localeCompare(d(b)))[0];
     P(f.length ? `On the floor: ${f.length}. Oldest: ${old.text.replace(/^- /, '')}` : 'On the floor: none.', 300, 3);
   });
-  safe('Next', () => {
+  kit('Next', () => {
     const n = (s.get('Next') || []).join('\n').trim();
     P(n ? 'Next:\n' + clip(n, NEXT) : 'Next: empty.', NEXT + 6, 4);
   });
@@ -345,7 +388,7 @@ function digest(root, notes, borg = 0) {
     const v = /const VERSION\s*=\s*['"`]([^'"`]+)/.exec(W.read('app/sw.js') || '');
     if (v) P(`App version: ${v[1]}.`, 80);
   });
-  safe('Open', () => {
+  kit('Open', () => {
     const o = items(s.get('Open')).map(u => (/\*\*(.+?)\*\*/.exec(u.text) || [, clip(u.text.slice(2), 60)])[1]);
     let line = '', i = 0;
     for (; i < o.length && (line + o[i]).length < 420; i++) line += (i ? '; ' : '') + o[i];
@@ -365,15 +408,19 @@ function digest(root, notes, borg = 0) {
 }
 
 // ---------- prompt: UserPromptSubmit line ----------
-function prompt() {
+async function prompt() {
   try {
-    const inp = json(readStdin()), c = chicago();
+    const inp = await hookInput(), c = chicago(process.env.HOUSE_NOW ? new Date(process.env.HOUSE_NOW) : undefined); // HOUSE_NOW: prove's clock
     let s = `Chicago ${c.day} ${c.hm}.`;
     if (!/^\s*(more|why|explain|recap)\b/i.test(String(inp.prompt ?? ''))) {
       s += " Reply temper for Matthew: answer first, sized to what he asked; leave out what he doesn't need to act on." +
         ' On a long job: a one-line plan before starting and a one-line note at each break; read any message he sends mid-run.';
     }
-    if (c.hour >= 23 || c.hour < 5) s += ' Night mode applies (house.md).';
+    if (c.hour >= 23 || c.hour < 5) {
+      const root = git(typeof inp.cwd === 'string' && inp.cwd ? inp.cwd : process.cwd(), 'rev-parse', '--show-toplevel');
+      const cardText = root ? (() => { try { return fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8'); } catch { return ''; } })() : '';
+      s += ` Night mode applies: run the night skill; its report is ${nightReport(card(lf(cardText)))}.`;
+    }
     const used = meter(inp.transcript_path);
     if (used > METER) s += ` Context is about ${Math.round(used / 1000)}K tokens: finish the current step, run wrap, and tell Matthew to start a fresh session.`;
     process.stdout.write(s + '\n');
@@ -403,42 +450,114 @@ function meter(p) {
   } catch { return 0; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch {} }
 }
 
+// ---------- commit: git pre-commit: the card's Commit-check (it refuses), then the Historian and the Librarian (they never do; each off on its "- <Name>: own") ----------
+function commit() {
+  const root = git(process.cwd(), 'rev-parse', '--show-toplevel') || process.cwd(), say = s => process.stderr.write(s + '\n');
+  const cardAt = spec => card(lf(run('git', ['show', spec], root).out)), staged = cardAt(':CLAUDE.md');
+  // No line in the staged card? Run the last commit's, so a Commit-check can't be switched off by the commit it would judge.
+  const check = staged['commit-check'] ?? cardAt('HEAD:CLAUDE.md')['commit-check'];
+  let block = false;
+  if (check) {
+    const t0 = Date.now(), r = run(check, null, root, { shell: true, timeout: COMMIT_MS }), said = lf(r.out + r.err).trimEnd().split('\n').slice(-30).join('\n');
+    // Its own words print first (standing items, its own historian). One that exits 0 but says it could not verify
+    // (Dredd's hook with no python: "this commit is unverified") is unverified, never a pass.
+    const doubt = r.ok && /\b(?:unverified|inconclusive)\b/i.test(said);
+    if (said) say(said);
+    if (doubt || r.timedOut || r.code === 127 || r.code === 9009 || /is not recognized as an internal or external command|: (?:command )?not found\s*$/m.test(r.err)) {
+      say(`the Cooler: Commit-check UNVERIFIED, ${r.timedOut ? 'it timed out' : doubt ? 'it says so itself' : 'it could not run'}: ${check}. Not a pass; the commit goes on and Checks still run at push.`);
+    }
+    else if (r.ok) say(`the Cooler: Commit-check passed in ${((Date.now() - t0) / 1000).toFixed(1)} s: ${check}`);
+    else {
+      block = true;
+      say(`the Cooler: Commit-check failed (exit ${r.code}): ${check} → fix what failed; never narrow Commit-check:`);
+      say(overrule('commit'));
+    }
+  }
+  for (const k of ['historian', 'librarian']) if (!block && !own(staged, k) && fs.existsSync(path.join(root, '.claude', `${k}.mjs`))) {
+    const h = run(process.execPath, [path.join(root, '.claude', `${k}.mjs`)], root, { timeout: 15000 });
+    if (h.out) say(lf(h.out).trimEnd());
+  }
+  process.exitCode = block ? 1 : 0;
+}
+
+// Who last changed the law-checker, on the record, as Dredd does: "the watchmen are watched".
+function record(root) {
+  let sha = '?';
+  try { sha = createHash('sha256').update(lf(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8'))).digest('hex').slice(0, 12); } catch {}
+  return `the Cooler: ${KIT}, house.mjs ${sha}, last changed ${git(root, 'log', '-1', '--format=%h %ad', '--date=short', '--', '.claude/house.mjs') || 'uncommitted'}.`;
+}
+
 // ---------- the Cooler: git pre-push (Matthew's name for the doorman) ----------
 function gate() {
   const root = git(process.cwd(), 'rev-parse', '--show-toplevel') || process.cwd(), remote = process.argv[3] || 'origin';
   const say = s => process.stderr.write(s + '\n'), trees = new Map(), tree = sha => trees.get(sha) ?? trees.set(sha, commitTree(root, sha)).get(sha);
   const refs = readStdin().split('\n').map(l => l.trim().split(/\s+/)).filter(a => a.length >= 4 && !/^0+$/.test(a[1]));
   if (!refs.length) return;
-  // No Checks line in the pushed card (deleted, or the card moved away)? Run the base card's, so Checks can't be switched off.
-  const own = card(tree(refs[0][1]).read('CLAUDE.md')).checks;
-  const checks = own ?? card(tree(baseOf(root, refs[0][1], refs[0][3], remote)).read('CLAUDE.md')).checks;
-  let block = !checks;
-  if (!own && checks) say('the Cooler: checks: CLAUDE.md: the pushed card has no "- Checks:" line, so the base card\'s ran');
-  if (checks) {
-    const t0 = Date.now(), r = run(checks, null, root, { shell: true, timeout: 15 * 60 * 1000 });
-    if (r.ok) say(`the Cooler: checks passed in ${((Date.now() - t0) / 1000).toFixed(1)} s: ${checks}`);
+  say(record(root));
+  const exempt = exemptions(tree(refs[0][1]).read('CLAUDE.md'));
+  if (exempt) say(`the Cooler: exempt: ${exempt}.`);
+  let block = false;
+  const seen = new Set(), names = privateNames(), judged = new Set();
+  for (const [, sha, , rsha] of refs) {
+    const was = card(tree(baseOf(root, sha, rsha, remote)).read('CLAUDE.md')).checks, now = card(tree(sha).read('CLAUDE.md')).checks;
+    const { checks, narrowed } = whichChecks(was, now);
+    if (narrowed) {
+      say(show({ law: 'B9 Checks never narrow', file: 'CLAUDE.md', what: now == null ? 'the pushed card has no "- Checks:" line' : `the pushed card's Checks are not the base's: ${clip(now, 120)}`,
+        fix: `keep "${clip(was, 120)}", or add to it as "<that> && <more>"; anything else is his call (the overrule line below)` }));
+      block = true;
+    }
+    if (!checks) { say('the Cooler: checks: CLAUDE.md: no "- Checks:" line here or at the base, so nothing ran → add one to the card'); block = true; continue; }
+    if (judged.has(`${sha}\0${checks}`)) continue;
+    judged.add(`${sha}\0${checks}`);
+    const t0 = Date.now(), r = inPushedTree(root, sha, (cwd, env) => run(checks, null, cwd, { shell: true, timeout: 15 * 60 * 1000, env }));
+    if (r.ok) say(`the Cooler: checks passed in ${((Date.now() - t0) / 1000).toFixed(1)} s on ${sha.slice(0, 7)}: ${checks}`);
     else {
       block = true;
       say(lf(r.out + r.err).trimEnd().split('\n').slice(-30).join('\n'));
       say(`the Cooler: checks: CLAUDE.md: Checks ${r.timedOut ? 'timed out' : `failed (exit ${r.code})`}: ${checks} → fix what failed; never narrow Checks:`);
     }
-  } else say('the Cooler: checks: CLAUDE.md: no "- Checks:" line here or at the base, so nothing ran → add one to the card');
-  const seen = new Set(), names = privateNames();
+  }
   for (const [, sha, , rsha] of refs) {
     const base = baseOf(root, sha, rsha, remote), L = tree(sha), B = tree(base), pub = card(L.read('CLAUDE.md')).public;
     if (pub && !names && !seen.has('B7')) { seen.add('B7'); say('the Cooler: a public repo, but no ~/.claude/private-names.txt on this machine, so private names were not checked'); }
     const had = new Set(laws(B, root).map(f => f.key));
-    for (const f of [...laws(L, root).filter(f => !had.has(f.key)), ...lost(B, L), ...(pub && names ? privateHits(L, B, names) : [])]) {
+    for (const f of [...laws(L, root).filter(f => !had.has(f.key)), ...lost(B, L), ...overLimit(L, B).filter(f => f.block), ...hisWords(root, base, sha, B, L), ...secrets(B, L), ...(pub && names ? privateHits(L, B, names) : [])]) {
       if (seen.has(f.key)) continue;
       seen.add(f.key); say(show(f)); block = true;
     }
   }
-  if (block) { say('the Cooler: push refused. Fix the lines above, commit, push again.'); say(OVERRULE); }
+  if (block) { say('the Cooler: push refused. Fix the lines above, commit, push again.'); say(overrule('push')); }
   process.exitCode = block ? 1 : 0;
+}
+// The base card's Checks judge a push, so it can't narrow them. Changing the line would only wait a push for the narrow one
+// to run, so B9 refuses that too. The one change that passes adds to the end ("<base> && <more>"), and all of it runs; a later
+// ||, ; or lone & could swallow the base's failure, so those are not additions. With no base line (a first push) the pushed one runs.
+const addsTo = (was, now) => now.startsWith(`${was} && `) && !/\|\||;|\n|(?:^|[^&])&(?:[^&]|$)/.test(now.slice(was.length + 4));
+function whichChecks(was, now) {
+  if (was == null || now === was) return { checks: now ?? was, narrowed: false };
+  return now != null && addsTo(was, now) ? { checks: now, narrowed: false } : { checks: was, narrowed: true };
+}
+// The pushed commit in a tree of its own, so Checks judge what is leaving, not what the working tree or another open session
+// holds. A linked worktree, so a Checks line that uses git sees that commit as HEAD; beside the checkout, so tests that read a
+// sibling repo (../<name>) still find it, dotted so status passes over it. Git's hook variables would
+// point it back here. If the tree can't be made nothing was judged, so that is a refusal.
+const GIT_HOOK_ENV = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|PREFIX|QUARANTINE_PATH)$/i;
+function inPushedTree(root, sha, fn) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !GIT_HOOK_ENV.test(k)));
+  let cwd;
+  try { cwd = fs.mkdtempSync(path.join(path.dirname(root), '.cooler-')); } catch { cwd = fs.mkdtempSync(path.join(os.tmpdir(), '.cooler-')); }
+  try {
+    const add = run('git', ['worktree', 'add', '--quiet', '--detach', cwd, sha], root, { env });
+    return add.ok ? fn(cwd, env) : { ok: false, code: 'no pushed tree', out: '', err: add.err };
+  } finally {
+    run('git', ['worktree', 'remove', '--force', cwd], root, { env });
+    try { fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }); } catch {}
+    run('git', ['worktree', 'prune'], root, { env });
+  }
 }
 function baseOf(root, sha, rsha, remote) {
   if (!/^0+$/.test(rsha) && run('git', ['cat-file', '-e', `${rsha}^{commit}`], root).ok) return rsha;
-  for (const r of [`refs/remotes/${remote}/HEAD`, 'refs/remotes/origin/HEAD']) {
+  for (const r of [`refs/remotes/${remote}/HEAD`, 'refs/remotes/origin/HEAD', `refs/remotes/${remote}/main`, `refs/remotes/${remote}/master`]) {
     const b = git(root, 'merge-base', sha, r); if (b) return b;
   }
   return run('git', ['hash-object', '-t', 'tree', '--stdin'], root, { input: '' }).out.trim();
@@ -454,15 +573,16 @@ function check() {
   process.exitCode = nb ? 1 : 0;
 }
 
-// ---------- prove: the seen-to-fail self test lives in its own file ----------
+// ---------- prove and compact: the self test (prove.mjs) and the PreCompact bookmark (compact.mjs) live in their own files ----------
 async function prove() { (await import(new URL('./prove.mjs', import.meta.url))).prove(); }
+async function compact() { process.stdout.write((await import('./compact.mjs')).save(await hookInput(), { git, chicago, clip, norm })); process.exitCode = 0; }
 
 // ---------- main ----------
 const mode = process.argv[2];
-if (!MODES[mode]) { console.error('usage: node .claude/house.mjs start|prompt|cooler|check|prove'); process.exitCode = 2; }
+if (!MODES[mode]) { console.error('usage: node .claude/house.mjs start|prompt|compact|commit|cooler|check|prove'); process.exitCode = 2; }
 else {
   try { await MODES[mode](); } catch (e) {
-    if (mode === 'start' || mode === 'prompt') { process.stdout.write(`house: ${mode} error: ${e.message}\n`); process.exitCode = 0; }
+    if (mode === 'start' || mode === 'prompt' || mode === 'compact') { process.stdout.write(`house: ${mode} error: ${e.message}\n`); process.exitCode = 0; }
     else { console.error(`house: ${mode} crashed: ${e.stack}`); process.exitCode = 1; }
   }
 }

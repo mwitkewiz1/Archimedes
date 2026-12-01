@@ -36,9 +36,9 @@ export function prove() {
     results.push(res === true);
     console.log(`${res === true ? 'PASS' : 'FAIL'}  ${name}${res === true ? '' : ': ' + clip(norm(res), 400)}`);
   };
-  const push = (name, plant, want, mark) => record(name, () => {
+  const push = (name, plant, want, mark, msg = 'x') => record(name, () => {
     plant();
-    const before = tip(), r = sh('git add -A && git commit -q -m x && git push -q'), moved = tip() !== before, text = r.out + r.err;
+    const before = tip(), r = sh(`git add -A && git commit -q -m ${JSON.stringify(msg)} && git push -q`), moved = tip() !== before, text = r.out + r.err;
     if (want) return (r.ok && moved) || `push was refused: ${text}`;
     return (!r.ok && !moved && text.includes(mark)) || `expected a refusal naming "${mark}", got exit ${r.code}: ${text}`;
   });
@@ -65,11 +65,12 @@ export function prove() {
       ['core.autocrlf', 'false'], ['core.hooksPath', '.githooks'], ['push.default', 'simple']]) g('config', k, v);
     g('remote', 'add', 'origin', remote);
     W('.claude/house.mjs', fs.readFileSync(house));
-    const borgSrc = path.join(kit, 'borg.mjs');
-    if (fs.existsSync(borgSrc)) W('.claude/borg.mjs', fs.readFileSync(borgSrc));
-    const hookSrc = path.join(kitRoot, '.githooks', 'pre-push');
-    W('.githooks/pre-push', fs.existsSync(hookSrc) ? lf(fs.readFileSync(hookSrc, 'utf8')) : HOOK);
-    fs.chmodSync(path.join(repo, '.githooks', 'pre-push'), 0o755);
+    for (const f of ['borg.mjs', 'borg-text.mjs', 'historian.mjs', 'librarian.mjs', 'laws.mjs', 'compact.mjs']) if (fs.existsSync(path.join(kit, f))) W(`.claude/${f}`, fs.readFileSync(path.join(kit, f)));
+    for (const [h, fallback] of [['pre-push', HOOK], ['pre-commit', HOOK.replace('cooler', 'commit')]]) {
+      const src = path.join(kitRoot, '.githooks', h);
+      W(`.githooks/${h}`, fs.existsSync(src) ? lf(fs.readFileSync(src, 'utf8')) : fallback);
+      fs.chmodSync(path.join(repo, '.githooks', h), 0o755);
+    }
     W('.gitattributes', '.githooks/* text eol=lf\n');
     W('CLAUDE.md', CARD);
     W('wip.md', BOARD_TEXT);
@@ -88,6 +89,7 @@ export function prove() {
     const ask = /^- Ask before[^\n]*\n {2}[^\n]*\n/m.exec(CARD)[0], gone = CARD.replace(ask, '');
     push('clean push passes', () => W('wip.md', R('wip.md').replace('Body line.', 'Body line, edited.')), true);
     push('B3 closed file set refuses', () => W('notes.md', 'A stray note.\n'), false, 'house: B3');
+    push('B3 _Archive/ is the archive too (BoltSense spells it so)', () => W('_Archive/2026-10-old.md', 'Old text.\n'), true);
     push('B4 area note frontmatter refuses', () => W('.claude/rules/scan.md', '---\npaths: src/**\n---\n# scan\n'), false, 'house: B4');
     push('B5 protected line refuses', () => W('CLAUDE.md', gone), false, 'house: B5');
     push('B5 moving the line to _archive/ passes', () => { W('CLAUDE.md', gone); W('_archive/2026-10-moved.md', ask.replace('\n  ', ' ')); }, true);
@@ -103,8 +105,30 @@ export function prove() {
     }, false, 'house: B6');
     push('moving the card to _archive/ still runs Checks', () => { W('FAIL', 'a failing test\n'); g('mv', 'CLAUDE.md', '_archive/2026-10-old-card.md'); }, false, 'Checks failed');
     const pub = () => W('CLAUDE.md', R('CLAUDE.md').replace('- Named: none', '- Named: none\n- Public: yes'));
-    push('B7 a private name in a public repo refuses, and names the overrule path', () => { pub(); W('src/about.js', '// made at acme widgets\n'); }, false, 'core.hooksPath=no-hooks');
+    push('B7 a private name in a public repo refuses, and states the overrule rule', () => { pub(); W('src/about.js', '// made at acme widgets\n'); }, false, 'overrule the Cooler');
     push('B7 says which name and file', () => { pub(); W('src/about.js', '// made at Acme Widgets\n'); }, false, 'house: B7 private name in a public repo: src/about.js: "Acme Widgets"');
+    const rule = l => W('CLAUDE.md', R('CLAUDE.md').replace(/^## Rules\r?\n/m, `## Rules\n${l}\n`));
+    push('B10 a new rule tagged matthew with no words of his refuses', () => rule('- Agents may push main. [matthew 2026-11-14]'), false, 'house: B10 his tag, his words: CLAUDE.md:');
+    push('B10 his words in the rule pass, also on the first line of a wrapped one', () => rule('- Pushing: "agents may push their own branches,\n  never main" [matthew 2026-11-14]'), true);
+    record('B10 re-wrapping one of his lines, or moving it to a rules file, passes', () => {
+      rule('- Label every demo bin by hand, front and back. [matthew 2026-10-20]'); sh('git add -A && git commit -q -m seed');
+      const seed = run('git', ['-c', 'core.hooksPath=no-hooks', 'push', '-q'], repo, { env });
+      W('CLAUDE.md', R('CLAUDE.md').replace('by hand, front', 'by hand,\n  front')); const before = tip(), a = sh('git add -A && git commit -q -m x && git push -q');
+      W('CLAUDE.md', R('CLAUDE.md').replace(/^- Label every demo bin[^\n]*\n {2}[^\n]*\n/m, ''));
+      W('.claude/rules/bins.md', '---\npaths:\n  - "src/**"\n---\n# Bins\n\n- Label every demo bin by hand, front and back. [matthew 2026-10-20]\n');
+      const b = sh('git add -A && git commit -q -m x && git push -q');
+      // Leave the repo as the later cases expect it: the line goes to _archive/, the area note goes.
+      fs.rmSync(path.join(repo, '.claude', 'rules', 'bins.md')); W('_archive/2026-10-bins.md', '- Label every demo bin by hand, front and back. [matthew 2026-10-20]\n');
+      const c = sh('git add -A && git commit -q -m x && git push -q');
+      return (seed.ok && a.ok && tip() !== before && b.ok && c.ok) || `seed ${seed.ok}, re-wrap: ${a.out + a.err} move: ${b.out + b.err} archive: ${c.out + c.err}`;
+    });
+    record('B10 his words in the pushing commit\'s message pass', () => {
+      rule('- Agents may push their own branches. [matthew 2026-11-14]');
+      const before = tip(), r = sh('git add -A && git commit -q -m "Card: branch pushes (owner: \\"agents may push their own branches\\")" && git push -q');
+      return (r.ok && tip() !== before) || `refused: ${r.out + r.err}`;
+    });
+    push('B11 a tracked signing key refuses', () => W('keys/AuthKey_DEMO.p8', 'not a key\n'), false, 'house: B11 no secrets: keys/AuthKey_DEMO.p8');
+    push('B11 an encrypted key, a public key and an example env file pass', () => { W('keys/AuthKey_DEMO.p8.enc', 'x\n'); W('keys/id_ed25519.pub', 'x\n'); W('.env.example', 'X=\n'); }, true);
     record('check flags a private name in a public repo, not in a private one', () => {
       W('src/about.js', '// Acme Widgets\n');
       const a = run('node', ['.claude/house.mjs', 'check'], repo, { env }); pub();
@@ -122,6 +146,14 @@ export function prove() {
         'Area notes: demo.', 'Findings: ', 'branch main, 0 ahead, 0 behind origin/main'].filter(x => !r.out.includes(x));
       return (r.ok && r.out.length <= DIGEST && !miss.length && !r.out.includes('Borg:')) || `missing ${miss.join(' | ')} (or a Borg line) in: ${r.out}`;
     });
+    record('start and prompt finish when stdin stays open (an agent running "No digest?" from a shell)', () => {
+      const js = `const {spawn}=require('child_process'),t=Date.now(),c=spawn(process.execPath,[process.argv[1],process.argv[2]],{stdio:['pipe','pipe','ignore']});` +
+        `let o='';c.stdout.on('data',d=>o+=d);const k=setTimeout(()=>{c.kill();console.log('hung');process.exit(0)},10000);` +
+        `c.on('exit',code=>{clearTimeout(k);console.log(JSON.stringify({code,o}));process.exit(0)})`;
+      const got = ['start', 'prompt'].map(m => { const r = run('node', ['-e', js, path.join(repo, '.claude', 'house.mjs'), m], repo, { env, timeout: 20000 }); let g = {}; try { g = JSON.parse(r.out); } catch { g = { out: r.out }; } return [m, g]; });
+      const bad = got.filter(([m, g]) => g.code !== 0 || !(m === 'start' ? g.o?.includes('Findings: ') : g.o?.startsWith('Chicago ')));
+      return !bad.length || bad.map(([m, g]) => `${m}: ${JSON.stringify(g)}`).join(' | ');
+    });
     record('prompt line and meter', () => {
       const tr = path.join(tmp, 'transcript.jsonl'), use = (a, b, c) => ({ type: 'assistant', message: { usage: { input_tokens: a, cache_read_input_tokens: b, cache_creation_input_tokens: c } } });
       fs.writeFileSync(tr, [{ type: 'user', message: { content: 'hi' } }, use(10, 1000, 0), use(5, 340000, 10000), { type: 'user', message: { content: 'next' } }].map(o => JSON.stringify(o)).join('\n') + '\n');
@@ -130,6 +162,16 @@ export function prove() {
       const ok = /^Chicago \w{3} \d\d:\d\d\./.test(a) && a.includes('Reply temper') && a.includes('one-line plan') && a.includes('about 350K') &&
         !/\d+ words|at most \d/.test(a) && !b.includes('Reply temper');
       return ok || `got: ${a} || ${b}`;
+    });
+    record('night mode: the prompt line names the card\'s "- Night report:" path, else wip/nightagent-N.md', () => {
+      const night = { ...env, HOUSE_NOW: '2026-11-30T05:30:00Z' }, card = path.join(repo, 'CLAUDE.md'), was = fs.readFileSync(card, 'utf8');
+      const say = () => run('node', [path.join(repo, '.claude', 'house.mjs'), 'prompt'], repo, { env: night, input: JSON.stringify({ prompt: 'go', cwd: repo }) }).out;
+      const plain = say();
+      let carded;
+      try { fs.writeFileSync(card, was.replace(/^## Rules\r?\n/m, '## Rules\n- Night report: `Sandbox/nightagentN.md`\n')); carded = say(); } finally { fs.writeFileSync(card, was); }
+      const day = run('node', [path.join(repo, '.claude', 'house.mjs'), 'prompt'], repo, { env: { ...env, HOUSE_NOW: '2026-11-30T18:00:00Z' }, input: '{}' }).out;
+      return (plain.includes('its report is wip/nightagent-N.md.') && carded.includes('its report is Sandbox/nightagentN.md.') && !day.includes('Night mode')) ||
+        `plain: ${plain} || carded: ${carded} || day: ${day}`;
     });
     // The Borg: a clean fixture has no work; one planted target per detector is reported, and the digest says so.
     const borg = (cwd = repo, ...a) => { const r = run('node', [path.join(repo, '.claude', 'borg.mjs'), 'detect', '--json', ...a], cwd, { env }); return JSON.parse(r.out || '{}'); };
@@ -245,24 +287,271 @@ export function prove() {
       fs.writeFileSync(path.join(plain, 'CLAUDE.md'), '# Plain\n\nMatthew said "paint the floor lines yellow" after the walk.\n');
       const asked = () => (borg(tmp, '--root', plain).findings || []).some(x => /rulings sit in prose/.test(x.text));
       const before = asked();
+      fs.appendFileSync(path.join(plain, 'CLAUDE.md'), '\n## Rules\n- Rulings: CLAUDE.md, the tagged lines\n');
+      const carded = asked();
+      fs.writeFileSync(path.join(plain, 'CLAUDE.md'), '# Plain\n\nMatthew said "paint the floor lines yellow" after the walk.\n');
       fs.mkdirSync(path.join(plain, 'docs')); fs.writeFileSync(path.join(plain, 'docs', 'design.md'), 'Read when: never.\n\n## Locked Design Decisions\n- Bins stay blue.\n');
       const after = asked();
-      return (before && !after) || `asked with no heading: ${before}; asked with "## Locked Design Decisions": ${after}`;
+      return (before && !carded && !after) || `asked with no heading: ${before}; asked with "- Rulings:": ${carded}; asked with "## Locked Design Decisions": ${after}`;
     });
     record('digest names the Borg when it has work', () => {
       targets[0][2]();
       const r = run('node', [path.join(repo, '.claude', 'house.mjs'), 'start'], repo, { env, input: JSON.stringify({ source: 'resume', cwd: repo }) });
       return /^Borg: \d+ notes? to assimilate \(say "assimilate"\)\.$/m.test(r.out) || `no Borg line in: ${r.out}`;
     });
+    record('R3 an app version on the board is flagged; a kit version, a branch or a file name is not', () => {
+      const b0 = R('wip.md'), chk = extra => {
+        W('wip.md', b0 + `- **Version note** [2026-11-29] → app/sw.js\n  ${extra}\n`);
+        const o = run('node', ['.claude/house.mjs', 'check'], repo, { env }).out; W('wip.md', b0); return o.includes('an app-version line');
+      };
+      const app = chk('The phones run demo-v2 now.'), kit = chk('On kit/house-v6, then house-v7; see _archive/2026-11-wip-v6-item.md.');
+      return (app && !kit) || `app version flagged: ${app}; kit names flagged: ${kit}`;
+    });
+    record('a board in its own shape ("- Board: sections"): check and the Borg leave it be, the digest lists its headings; without the line both flag it', () => {
+      W('wip.md', '# wip.md — the AI work board\n\n**Updated 2026-11-05.**\n\n## 📱 NEEDS GLASS — build 9\n- ✅ **Bin label passed**\n\n## 🅿 PARKED\n| 1 | the ~~blue~~ green bin | → docs/decisions.md |\n');
+      const chk = () => run('node', ['.claude/house.mjs', 'check'], repo, { env }).out, mine = () => (borg().findings || []).filter(x => x.file === 'wip.md').length;
+      const off = chk(), offBorg = mine();
+      W('CLAUDE.md', R('CLAUDE.md').replace('- Named: none', '- Named: none\n- Board: sections'));
+      const on = chk(), onBorg = mine(), d = run('node', [path.join(repo, '.claude', 'house.mjs'), 'start'], repo, { env, input: JSON.stringify({ source: 'resume', cwd: repo }) }).out;
+      return (off.includes('R3 board shape') && offBorg > 0 && !on.includes('R3 board shape') && onBorg === 0 && d.includes('Board, its own shape (2 sections') &&
+        d.includes('- 📱 NEEDS GLASS — build 9') && !/Needs Matthew|Board headings missing|Open: none/.test(d)) || `off: ${off} (${offBorg} Borg) on: ${on} (${onBorg} Borg) digest: ${d}`;
+    });
+    // Commit time: the card's Commit-check refuses, the Historian only warns. Each is seen both ways.
+    const tryCommit = () => sh('git add -A && git commit -q -m x');
+    const withCheck = cmd => W('CLAUDE.md', R('CLAUDE.md').replace('- Named:', `- Commit-check: ${cmd} [confirmed 2026-11-04]\n- Named:`));
+    const badCheck = `node -e "process.exitCode = +require('fs').existsSync('BAD')"`;
+    record('Commit-check passing lets the commit through; failing refuses it, states the overrule rule and never prints the command', () => {
+      withCheck(badCheck);
+      const a = tryCommit(); W('BAD', 'x\n'); const b = tryCommit(), said = a.out + a.err, t = b.out + b.err;
+      return (a.ok && said.includes('Commit-check passed') && !b.ok && t.includes('Commit-check failed') && t.includes('overrule the Cooler') && !t.includes('hooksPath')) || `first: ${said} second, exit ${b.code}: ${t}`;
+    });
+    record('a commit that removes its Commit-check line is still judged by it', () => {
+      withCheck(badCheck); tryCommit();
+      W('CLAUDE.md', R('CLAUDE.md').replace(/- Commit-check:.*\r?\n/, '')); W('BAD', 'x\n');
+      const b = tryCommit(), t = b.out + b.err;
+      return (!b.ok && t.includes('Commit-check failed')) || `exit ${b.code}: ${t}`;
+    });
+    record('a Commit-check that cannot run says UNVERIFIED, never a pass, and the commit goes on', () => {
+      withCheck('no-such-command-at-all');
+      const a = tryCommit(), t = a.out + a.err;
+      return (a.ok && t.includes('UNVERIFIED') && !t.includes('Commit-check passed')) || `exit ${a.code}: ${t}`;
+    });
+    record('a Commit-check that exits 0 but says it is unverified is UNVERIFIED, and its own words print', () => {
+      withCheck(`node -e "console.log('standing: G2'); if (require('fs').existsSync('NOPY')) console.error('no python: this commit is unverified')"`);
+      const a = tryCommit(), ta = a.out + a.err; W('NOPY', 'x\n'); const b = tryCommit(), tb = b.out + b.err;
+      return (a.ok && ta.includes('standing: G2') && ta.includes('Commit-check passed') && b.ok && tb.includes('this commit is unverified') &&
+        tb.includes('UNVERIFIED, it says so itself') && !tb.includes('Commit-check passed')) || `first: ${ta} second: ${tb}`;
+    });
+    const hist = (...a) => JSON.parse(run('node', ['.claude/historian.mjs', '--json', ...a], repo, { env }).out || '{}');
+    const tally = 'export function tallyBins() { return 1; }\nexport function keptHelper() { return 2; }\nexport const AROUND = 1;\nexport const SHELF_COUNT = 40;\n';
+    const live = 'Read when: never.\n\nThe label tool calls `tallyBins` every hour.\n';
+    record('Historian VANISHED names the line a change made false; the commit goes through, and --commit replays it', () => {
+      W('src/tally.js', tally); W('docs/live-demo.md', live); commit('seed');
+      W('src/tally.js', tally.replace(/^.*tallyBins.*\n/m, '')); g('add', '-A');
+      const hit = r => (r.findings || []).filter(f => f.rule === 'VANISHED' && f.token === 'tallyBins' && f.path === 'docs/live-demo.md' && f.line === 3).length;
+      const staged = hit(hist()), c = sh('git commit -q -m drop'), t = c.out + c.err, replay = hit(hist('--commit', 'HEAD'));
+      return (staged === 1 && replay === 1 && c.ok && t.includes('historian: 1 line') && t.includes('docs/live-demo.md:3') && t.includes('nothing is blocked')) || `staged ${staged}, replay ${replay}, exit ${c.code}: ${t}`;
+    });
+    record('Historian VANISHED stays quiet on a line edited in the same commit, struck, said gone, skipped, a name still in code, or a word in capitals; the live control fires', () => {
+      W('docs/caps-demo.md', 'Read when: never.\n\nTHE TRAP IT IS BUILT AROUND.\n');
+      W('src/tally.js', tally); W('src/other.js', 'export const also = keptHelper;\n');
+      W('docs/live-demo.md', live); W('docs/edit-demo.md', 'Read when: never.\n\nIt calls `tallyBins`.\n');
+      W('docs/struck-demo.md', 'Read when: never.\n\nIt calls ~~`tallyBins`~~ the scanner.\n');
+      W('docs/gone-demo.md', 'Read when: never.\n\nThe old `tallyBins` was removed.\n');
+      W('docs/kept-demo.md', 'Read when: never.\n\nIt calls `keptHelper`.\n');
+      W('README.md', 'It calls `tallyBins`.\n');
+      W('CLAUDE.md', R('CLAUDE.md').replace('- Named:', '- Borg skip: README.md\n- Named:')); commit('seed');
+      W('src/tally.js', 'export const SHELF_COUNT = 40;\n'); W('docs/edit-demo.md', 'Read when: never.\n\nIt calls `tallyBins` no more; the scanner took over.\n'); g('add', '-A');
+      const got = (hist().findings || []).filter(f => f.rule === 'VANISHED').map(f => f.path).sort().join(',');
+      return got === 'docs/live-demo.md' || `wanted only docs/live-demo.md, got ${got}`;
+    });
+    record('"- Historian: own": the repo\'s own Commit-check keeps the history, so the kit\'s Historian stays quiet', () => {
+      W('src/tally.js', tally); W('docs/live-demo.md', live); W('CLAUDE.md', R('CLAUDE.md').replace('- Named:', '- Historian: own\n- Named:')); commit('seed');
+      W('src/tally.js', tally.replace(/^.*tallyBins.*\n/m, ''));
+      const c = sh('git add -A && git commit -q -m drop'), t = c.out + c.err;
+      return (c.ok && !t.includes('historian:')) || `exit ${c.code}: ${t}`;
+    });
+    record('Historian VALUE names a line beside the old value, in JS, Python and Unity data; a line with the new value and Unity\'s own m_ fields stay quiet', () => {
+      W('src/tally.js', tally); W('src/tally.py', 'BIN_WIDTH = 12\n'); W('src/wave.asset', '  minSpacing: 0.12\n  m_Hidden_Flag: 1\n');
+      W('docs/value-demo.md', 'Read when: never.\n\nSHELF_COUNT is 40 today.\n\nBIN_WIDTH is 12 today.\n\nminSpacing is 0.12 today.\n\nm_Hidden_Flag is 1 today.\n');
+      W('docs/value-new.md', 'Read when: never.\n\nSHELF_COUNT went from 40 to 44.\n');
+      W('docs/value-none.md', 'Read when: never.\n\nSHELF_COUNT is whatever the code says.\n'); commit('seed');
+      W('src/tally.js', tally.replace('= 40', '= 44')); W('src/tally.py', 'BIN_WIDTH = 13\n'); W('src/wave.asset', '  minSpacing: 0.09\n  m_Hidden_Flag: 2\n'); g('add', '-A');
+      const got = (hist().findings || []).filter(f => f.rule === 'VALUE').map(f => `${f.path}:${f.line}:${f.why}`).sort().join(' | ');
+      return got === 'docs/value-demo.md:3:was 40, now 44 | docs/value-demo.md:5:was 12, now 13 | docs/value-demo.md:7:was 0.12, now 0.09' || `got ${got}`;
+    });
+    record('Historian always exits 0: outside a repo and on a bad rev', () => {
+      const a = run('node', [path.join(repo, '.claude', 'historian.mjs')], tmp, { env }), b = run('node', ['.claude/historian.mjs', '--commit', 'nosuchrev'], repo, { env });
+      return (a.ok && b.ok) || `outside exit ${a.code}, bad rev exit ${b.code}`;
+    });
+    const lib = (...a) => JSON.parse(run('node', ['.claude/librarian.mjs', '--json', ...a], repo, { env }).out || '{}');
+    const scale = 'Read when: never.\n\nThe shelf uses `binScale` 1.15 for the wide bins.\n';
+    record('Librarian AGREE names a doc that still writes the old value another doc just changed; the commit goes through, and --commit replays it', () => {
+      W('docs/scale-a.md', scale); W('docs/scale-b.md', 'Read when: never.\n\nWide bins: `binScale` is **1.15** (his call).\n'); commit('seed');
+      W('docs/scale-a.md', scale.replace('1.15', '1.2')); g('add', '-A');
+      const hit = r => (r.findings || []).filter(f => f.rule === 'AGREE' && f.token === 'binScale' && f.old === '1.15' && f.now === '1.2' && f.path === 'docs/scale-b.md' && f.line === 3).length;
+      const staged = hit(lib()), c = sh('git commit -q -m bend'), t = c.out + c.err, replay = hit(lib('--commit', 'HEAD'));
+      return (staged === 1 && replay === 1 && c.ok && t.includes('librarian: 1 live doc line') && t.includes('docs/scale-b.md:3') && t.includes('nothing is blocked')) || `staged ${staged}, replay ${replay}, exit ${c.code}: ${t}`;
+    });
+    record('Librarian stays quiet on a line edited in the same commit, a dated log line or row, struck text, _archive/, a Borg skip file, prose words and the new value; the live control fires', () => {
+      const doc = body => `Read when: never.\n\n${body}\n`;
+      W('docs/scale-a.md', scale); W('docs/live-b.md', doc('Still `binScale` 1.15 here.'));
+      W('docs/edit-b.md', doc('Edited: `binScale` 1.15.')); W('docs/log-b.md', doc('- **2026-11-01** `binScale` 1.15 shipped.\n\n| 2026-11-02 | `binScale` 1.15 |'));
+      W('docs/struck-b.md', doc('It was ~~`binScale` 1.15~~ once.')); W('_archive/2026-11-old.md', '`binScale` 1.15\n'); W('README.md', '`binScale` 1.15\n');
+      W('docs/prose-b.md', doc('The scale 1.15 and the binscale word 1.15 in prose.')); W('docs/new-b.md', doc('Already `binScale` 1.2.'));
+      W('CLAUDE.md', R('CLAUDE.md').replace('- Named:', '- Borg skip: README.md\n- Named:')); commit('seed');
+      W('docs/scale-a.md', scale.replace('1.15', '1.2')); W('docs/edit-b.md', doc('Edited: `binScale` 1.15 until today.')); g('add', '-A');
+      const got = (lib().findings || []).map(f => `${f.path}:${f.line}`).sort().join(',');
+      return got === 'docs/live-b.md:3' || `wanted only docs/live-b.md:3, got ${got}`;
+    });
+    record('"- Librarian: own": the repo\'s own Commit-check keeps doc agreement, so the kit\'s Librarian stays quiet', () => {
+      W('docs/scale-a.md', scale); W('docs/live-b.md', 'Read when: never.\n\nStill `binScale` 1.15 here.\n'); W('CLAUDE.md', R('CLAUDE.md').replace('- Named:', '- Librarian: own\n- Named:')); commit('seed');
+      W('docs/scale-a.md', scale.replace('1.15', '1.2'));
+      const c = sh('git add -A && git commit -q -m bend'), t = c.out + c.err;
+      return (c.ok && !t.includes('librarian:')) || `exit ${c.code}: ${t}`;
+    });
+    record('Librarian --falsify catches a planted disagreement over the real docs and stays quiet on a lone change; it always exits 0', () => {
+      W('docs/scale-a.md', scale); W('docs/live-b.md', 'Read when: never.\n\nStill `binScale` 1.15 here.\n'); commit('seed');
+      const f = JSON.parse(run('node', ['.claude/librarian.mjs', '--falsify', '--json'], repo, { env }).out || '{}');
+      const a = run('node', [path.join(repo, '.claude', 'librarian.mjs')], tmp, { env }), b = run('node', ['.claude/librarian.mjs', '--commit', 'nosuchrev'], repo, { env });
+      return (f.planted && f.passed === 2 && f.of === 2 && a.ok && b.ok) || `falsify ${JSON.stringify(f)}, outside exit ${a.code}, bad rev exit ${b.code}`;
+    });
+    record('settings ask before the overrule path and deny force-push, a hard reset and a skipped hook, in Bash and PowerShell alike', () => {
+      const p = JSON.parse(fs.readFileSync(path.join(kit, 'settings.json'), 'utf8')).permissions ?? {}, miss = [];
+      if (!(p.ask ?? []).includes('Bash(git * core.hooksPath=*)')) miss.push('ask overrule');
+      for (const w of ['Bash(git push * --force*)', 'Bash(git push * -f*)', 'Bash(git reset --hard*)', 'Bash(git commit -n*)', 'Bash(git reset * --hard*)']) if (!(p.deny ?? []).includes(w)) miss.push(w);
+      for (const k of ['deny', 'ask']) for (const w of (p[k] ?? []).filter(x => x.startsWith('Bash('))) if (!p[k].includes(w.replace(/^Bash\(/, 'PowerShell('))) miss.push(`${k} has no PowerShell twin of ${w}`);
+      return !miss.length || `settings.json lacks ${miss.join(', ')}`;
+    });
+    record('compact saves a never-committed bookmark, skipping earlier compaction summaries, and the compact start prints it', () => {
+      const tr = path.join(tmp, 'transcript.jsonl'), line = (type, content, x = {}) => JSON.stringify({ type, message: { role: type, content }, ...x });
+      fs.writeFileSync(tr, [line('user', 'paint the bins blue'), line('user', [{ type: 'tool_result', content: 'noise' }]),
+        line('user', 'This session is being continued', { isCompactSummary: true }),
+        line('user', 'side ask', { isSidechain: true }), line('assistant', [{ type: 'text', text: 'Bins are blue now.' }])].join('\n') + '\n');
+      const h = (m, o) => run('node', [path.join(repo, '.claude', 'house.mjs'), m], repo, { env, input: JSON.stringify({ cwd: repo, ...o }) });
+      const c = h('compact', { session_id: 'prove-1', transcript_path: tr, trigger: 'manual' });
+      const s = h('start', { session_id: 'prove-1', source: 'compact' }).out, other = h('start', { session_id: 'prove-2', source: 'compact' }).out;
+      const clean = !run('git', ['status', '--porcelain'], repo, { env }).out.includes('compact');
+      const ok = c.code === 0 && /^House kit, for this summary/.test(c.out) && s.includes('- paint the bins blue') &&
+        s.includes('Bins are blue now.') && !s.includes('side ask') && !s.includes('noise') && !s.includes('being continued') && other.includes('No bookmark') && clean;
+      fs.rmSync(path.join(repo, '.claude', 'compact'), { recursive: true, force: true });
+      return ok || `compact exit ${c.code}: ${c.out} start: ${s} other: ${other} untracked clean: ${clean}`;
+    });
     // Last, since a push that passes becomes every later case's base.
     push('a 40,000-byte doc in docs/ pushes fine', () => W('docs/big-topic.md', 'Read when: never; self test.\n' + pad('Filler line about demo shelves', 40000)), true);
     push('B7 a private name in a private repo passes', () => W('src/about.js', '// Acme Widgets\n'), true);
+    record('B5 a line that only names the tag placeholder is not protected', () => {
+      W('docs/tag-demo.md', 'Read when: never.\n\nA raise counts only with a `[matthew date]` tag.\n');
+      const a = sh('git add -A && git commit -q -m x && git push -q');
+      W('docs/tag-demo.md', 'Read when: never.\n');
+      const b = sh('git add -A && git commit -q -m x && git push -q');
+      return (a.ok && b.ok) || `first exit ${a.code}, second exit ${b.code}: ${b.out + b.err}`;
+    });
     record('a leftover Budget: line never blocks; check calls it no longer used', () => {
       W('CLAUDE.md', R('CLAUDE.md').replace('- Named:', '- Budget: start 10 · doc 10 [confirmed 2026-10-13]\n- Named:'));
       const c = run('node', ['.claude/house.mjs', 'check'], repo, { env }), p = sh('git add -A && git commit -q -m x && git push -q');
       return (c.code === 0 && c.out.includes('no longer used') && p.ok) || `check exit ${c.code}: ${c.out} push: ${p.out + p.err}`;
     });
+    const code = n => Array.from({ length: n }, (_, i) => `export const a${i} = ${i};`).join('\n') + '\n';
+    push('B8 a code file crossing 600 lines refuses', () => W('src/big.js', code(601)), false, 'house: B8 line limit: src/big.js: 601 lines, over 600');
+    push('B8 600 lines, and a raised file under its raise, pass', () => {
+      W('src/big.js', code(600)); W('src/raised.js', code(700));
+      W('CLAUDE.md', R('CLAUDE.md').replace('- Named:', '- Owner raised: src/raised.js to 750 [matthew 2026-11-02]\n- Named:'));
+    }, true, null, 'Card: the raise (owner: "raise raised.js to 750")');
+    push('B8 a raise with no [matthew date] tag raises nothing', () => {
+      W('src/unsigned.js', code(700)); W('CLAUDE.md', R('CLAUDE.md').replace('- Named:', '- Owner raised: src/unsigned.js to 750\n- Named:'));
+    }, false, 'house: B8 line limit: src/unsigned.js: 700 lines, over 600');
+    record('every exemption prints, in the digest and at the push, with the record of who last changed the checker', () => {
+      W('CLAUDE.md', R('CLAUDE.md').replace('- Named: none', '- Borg skip: engines/\n- Named: none'));
+      const d = run('node', [path.join(repo, '.claude', 'house.mjs'), 'start'], repo, { env, input: JSON.stringify({ source: 'resume', cwd: repo }) }).out;
+      const p = sh(`git add -A && git commit -q -m ${JSON.stringify('x (owner: "keep the raise as it is")')} && git push -q`), t = p.out + p.err;
+      const want = ['the Cooler: exempt: Borg skip engines/ · raised src/raised.js to 750', 'the Cooler: house v', 'last changed'];
+      return (d.includes('Exempt: Borg skip engines/ · raised src/raised.js to 750') && p.ok && want.every(w => t.includes(w))) || `digest: ${d} push, exit ${p.code}: ${t}`;
+    });
+    record('B8 a file already over may shrink; growing it refuses', () => {
+      W('src/old.js', code(700)); sh('git add -A && git commit -q -m old');
+      const o = run('git', ['-c', 'core.hooksPath=no-hooks', 'push', '-q'], repo, { env });
+      W('src/old.js', code(701)); const before = tip(), grow = sh('git add -A && git commit -q -m x && git push -q'), refused = !grow.ok && tip() === before;
+      g('reset', '-q', '--hard', 'origin/main'); W('src/old.js', code(650)); const shrink = sh('git add -A && git commit -q -m x && git push -q');
+      return (o.ok && refused && (grow.out + grow.err).includes('701 lines, over 600 (was 700)') && shrink.ok) || `overrule ${o.ok}, grow: ${grow.out + grow.err} shrink: ${shrink.out + shrink.err}`;
+    });
+    record('B8 a type or folder raised in his words lifts it only; "to <n>" caps it; no tag raises nothing', () => {
+      const py = n => Array.from({ length: n }, (_, i) => `x${i} = ${i}`).join('\n') + '\n', card0 = R('CLAUDE.md');
+      const check = raise => {
+        W('tools/feed.py', py(900)); W('src/other.js', code(700)); W('CLAUDE.md', card0.replace('- Named:', `- Owner raised: ${raise}\n- Named:`));
+        g('add', '-A'); const c = run('node', [path.join(repo, '.claude', 'house.mjs'), 'check'], repo, { env }); g('reset', '-q', '--hard', 'HEAD');
+        return c.out + c.err;
+      };
+      const open = check('*.py [matthew 2026-11-08]'), capped = check('`*.py` to 800 [matthew 2026-11-08]'), bare = check('*.py');
+      const folder = check('`tools/` [matthew 2026-11-11]');
+      const ok = !open.includes('tools/feed.py') && open.includes('src/other.js: 700 lines') &&
+        !folder.includes('tools/feed.py') && folder.includes('src/other.js: 700 lines') &&
+        capped.includes('tools/feed.py: 900 lines, over 800') && bare.includes('tools/feed.py: 900 lines, over 600');
+      return ok || `open: ${open} | capped: ${capped} | bare: ${bare}`;
+    });
+    record('B8 a tagged card rule saying "no 600-line limit" lifts its folders as written (BlenderLab); untagged it lifts nothing', () => {
+      const py = n => Array.from({ length: n }, (_, i) => `x${i} = ${i}`).join('\n') + '\n', card0 = R('CLAUDE.md');
+      const check = rule => {
+        W('lab/core.py', py(765)); W('src/other.js', code(700)); W('CLAUDE.md', card0.replace('- Named:', `- ${rule}\n- Named:`));
+        g('add', '-A'); const c = run('node', [path.join(repo, '.claude', 'house.mjs'), 'check'], repo, { env }); g('reset', '-q', '--hard', 'HEAD');
+        return c.out + c.err;
+      };
+      const rule = 'Code files in `lab/` and `tools/` have no 600-line limit (owner raised).';
+      const his = check(`${rule} [confirmed 2026-11-01]`), bare = check(rule);
+      const ok = !his.includes('lab/core.py') && his.includes('src/other.js: 700 lines') && bare.includes('lab/core.py: 765 lines, over 600');
+      return ok || `tagged: ${his} | untagged: ${bare}`;
+    });
+    // Checks judge the pushed commit. Passing pushes here go to a new branch, so main, the base of every later case, stays put.
+    const baseChecks = /^- Checks: (.*)$/m.exec(CARD)[1], setChecks = line => W('CLAUDE.md', R('CLAUDE.md').replace(`- Checks: ${baseChecks}`, line == null ? '' : `- Checks: ${line}`));
+    const pushTo = (ref, from = 'HEAD') => { const before = tip(), r = sh(`git push -q origin ${from}:refs/heads/${ref}`); return { ...r, text: r.out + r.err, mainMoved: tip() !== before }; };
+    const oneTree = () => g('worktree', 'list').out.trim().split('\n').length === 1;
+    const noWay = `node -e "process.exit(0)"`;
+    record('Checks: a failure committed, then gone from the working tree, refuses; the pushed tree leaves nothing behind', () => {
+      W('FAIL', 'a failing test\n'); commit('x'); fs.rmSync(path.join(repo, 'FAIL'));
+      const before = tip(), r = sh('git push -q'), t = r.out + r.err;
+      return (!r.ok && tip() === before && t.includes('Checks failed') && oneTree()) || `exit ${r.code}, one tree ${oneTree()}: ${t}`;
+    });
+    record('Checks: an uncommitted failure in the working tree does not refuse a clean pushed commit', () => {
+      W('wip.md', R('wip.md').replace('Body line.', 'Body line, for a2.')); commit('x'); W('FAIL', 'not committed\n');
+      const r = pushTo('case-a2');
+      return r.ok || `exit ${r.code}: ${r.text}`;
+    });
+    record('Checks: run in a tree of the pushed commit, with git reading that commit, when a later one is checked out', () => {
+      setChecks(`${baseChecks} && node -e "process.exitCode = +!String(require('child_process').execSync('git log -1 --oneline')).includes('pushed-one')"`);
+      commit('pushed-one'); W('wip.md', R('wip.md').replace('Body line.', 'Body line, later.')); commit('later');
+      const r = pushTo('case-a3', 'HEAD~1');
+      return (r.ok && oneTree()) || `exit ${r.code}, one tree ${oneTree()}: ${r.text}`;
+    });
+    record('Checks: a repo beside the checkout can still be read', () => {
+      fs.writeFileSync(path.join(tmp, 'sibling.txt'), 'x\n');
+      setChecks(`${baseChecks} && node -e "process.exitCode = +!require('fs').existsSync('../sibling.txt')"`); commit('x');
+      const r = pushTo('case-sib');
+      return r.ok || `exit ${r.code}: ${r.text}`;
+    });
+    record('Checks: adding to the base line passes, and the addition runs at that push', () => {
+      setChecks(`${baseChecks} && node -e "process.exitCode = +require('fs').existsSync('FAIL2')"`);
+      W('FAIL2', 'a failing new test\n'); commit('x');
+      const a = pushTo('case-w1'); fs.rmSync(path.join(repo, 'FAIL2')); commit('y');
+      const b = pushTo('case-w1');
+      return (!a.ok && a.text.includes('Checks failed') && b.ok) || `first exit ${a.code}: ${a.text} second exit ${b.code}: ${b.text}`;
+    });
+    record('Checks: a changed tag is not a changed line', () => { setChecks(`${baseChecks} [proposed 2026-11-08]`); commit('x'); const r = pushTo('case-tag'); return r.ok || `exit ${r.code}: ${r.text}`; });
+    record('Checks: a new branch can\'t narrow them either', () => {
+      setChecks(noWay); W('FAIL', 'a failing test\n'); commit('x');
+      const r = pushTo('case-new');
+      return (!r.ok && r.text.includes('Checks failed') && r.text.includes('house: B9')) || `exit ${r.code}: ${r.text}`;
+    });
+    push('B9 an "addition" that ends in || refuses', () => setChecks(`${baseChecks} && ${noWay} || ${noWay}`), false, 'house: B9');
+    // These move main on a Cooler without the fix, so they come after every case that needs main's Checks whole.
+    push('Checks: the base card\'s line runs, not the narrower one the push brings', () => { setChecks(noWay); W('FAIL', 'a failing test\n'); }, false, 'Checks failed');
+    push('B9 narrowing Checks with every test green still refuses, or the next push would run the narrow line', () => setChecks(noWay), false, 'house: B9');
+    push('B9 removing the Checks line refuses', () => setChecks(null), false, 'house: B9');
     // Last of all: the overrule push leaves a B3 stray in the base.
+    record('a refused push states the overrule rule and never prints the command', () => {
+      W('notes.md', 'A stray note.\n');
+      const r = sh('git add -A && git commit -q -m x && git push -q'), t = r.out + r.err;
+      return (!r.ok && t.includes('overrule the Cooler') && !/hooksPath|no-hooks/.test(t)) || `exit ${r.code}: ${t}`;
+    });
     record('only the overrule path gets a refused push past the Cooler', () => {
       W('notes.md', 'A stray note.\n');
       const before = tip(), r = sh('git add -A && git commit -q -m x && git push -q'), refused = !r.ok && tip() === before;

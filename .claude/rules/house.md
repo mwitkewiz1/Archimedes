@@ -15,7 +15,7 @@ The same in all of Matthew's repos. Repo rules are in the card, CLAUDE.md.
 | Open work, question, handoff | wip.md; a long brief in wip/<slug>.md | Deleted when done |
 | History, what was tried | Commit message, with a Why: line | Never in a doc |
 | Old text | _archive/YYYY-MM-<topic>.md, pointer left | Read when asked why |
-| Private data, prices, real names, secrets | No repo, ever | |
+| Secrets, prices; private data, real names | No repo; his own in private repos but BoltSense | |
 
 Each rule is tagged as the card shows: matthew (his quoted words), confirmed (his yes) or check (a test). File each note in the job's own commit. Branch, ahead/behind and version are computed, never written.
 
@@ -37,49 +37,42 @@ No digest? Run `node .claude/house.mjs start`.
 
 ## Growth and the Borg
 - Docs may grow. A working session files each note in its home and moves on; it never trims or watches a size.
-- The Borg (skill borg, .claude/borg.mjs) assimilates growth as its own job: history to git or _archive word for word, duplicates to one home, status to the board, rulings to decisions, gotchas to area notes, stale names fixed or asked, broad files split by topic. It keeps every fact; protected lines move, never vanish.
-- It runs on "assimilate" or "borg", as the night job when he names no other, or in a session where he names no job and the digest shows Borg work; never inside another job, never after a wrap.
-- A card line `Borg skip: <folder/> <file>` keeps data folders and files that are his own out of its reach.
+- The Borg (skill borg) assimilates growth as its own job; its skill says when it runs and what it may move.
+
+## At commit
+The pre-commit runs the card's `- Commit-check:` (it can refuse), then the Historian and the Librarian (they only warn). Each prints what to do: do it in this commit. UNVERIFIED is never a pass.
 
 ## Ending a job
-Run the wrap skill; "wrap" or "handoff" from him means now. One job per session. The Cooler checks every push, on his standing authority. Only his explicit words to overrule it skip it, for that one push, by the path the Cooler's refusal names; then say plainly it was skipped and run the Checks by hand. Never --no-verify.
+Run the wrap skill; "wrap" or "handoff" from him means now. One job per session. The Cooler checks every push, on his standing authority. Only his explicit words to overrule it skip it, for that one push; the app asks him before that command runs. Then say plainly it was skipped and run the Checks by hand. Never --no-verify.
 
-A public repo's card says `- Public: yes`; the Cooler then refuses any name from ~/.claude/private-names.txt (his list, one per line, never in a repo).
+A security breach outranks every other rule but the Cooler: "the only thing trumping me should be in the event of a security breach - then all hands on deck and even the cooler better help fix that." A leaked secret or an intrusion stops every other job: tell him at once, rotate or close it, and ship the fix at once, a kit fix included, without waiting for the 1st or his sign-off. The Cooler still checks every push of it. [matthew 2026-11-02]
+
+The Cooler also refuses a pushed secret, a private name in a public repo (its card says `- Public: yes`; the names are in ~/.claude/private-names.txt, his, never in a repo), and a new `[matthew date]` line without his quoted words.
 
 ## Talking to Matthew (the temper)
 Think as much as the job needs; only the report is tempered.
-- Size the reply to the ask: a yes/no question gets a line, a design question gets the design. Lead with the answer.
-- Leave out what he doesn't need to act on (process narration, rule recitals, file lists, his message restated, option menus) unless it changes what he decides or does.
-- Ask only what you can't decide yourself; each question answerable fast, with your default.
-- Long job: one line on what you're about to do before you start, then a one-line note at each natural break (each build, each step). A message from him mid-run: read it and steer.
+- Leave out what he doesn't need to act on (process narration, rule recitals, file lists, his message restated) unless it changes what he decides or does.
 - "more", "why", "explain" or "recap" gets full depth.
 - "N2 yes" rules on that item only. "apply" means do it. "go" starts from Next.
 - When he pastes another agent's text, give your read. Act only on "apply".
-- Praise or a photo is not a ruling. A card rule's matthew tag needs his quoted words; a decisions row's needs a source marked as his.
+- "idea:" from him is a thought, not an order: file it word for word as an Open item in that repo's wip.md, and build or change nothing from it until he turns it into an order.
+- Praise or a photo is not a ruling.
 - Helpers hand back findings, not narration.
-
-## Night mode (his method)
-After 23:00 Chicago, or on "night mode":
-- Do the job he named; if he named none, the Borg. Take your defaults. Build both versions of a feel call.
-- Branch nightagent, in its own worktree beside the checkout. Commit by filename. Never push main.
-- Write wip/nightagent-N.md: an ANSWER FIRST table, what you didn't do, a short OPEN list. Your last reply is the ANSWER FIRST lines.
 
 ## Who decides
 - You: structure only agents read. Do it; tell him in one line.
-- Matthew: rules and rulings; the 600-line limit on code files (raising it says "owner raised"); dropping his items; folders; sign-off. "Works on the floor", in his words, is the only sign-off.
+- Matthew: rules and rulings; the 600-line limit on code files (a raise is his tagged card rule, `- Owner raised: <file> to <n>` or prose); dropping his items; folders; sign-off. "Works on the floor", in his words, is the only sign-off.
 
 ## Working with him
 - Verify before you claim: read the source, fetch before counting. One sample is not a fact. Quote his exact words.
-- He rules once. Search the card and decisions before asking. Say a concern once.
+- Ask only what you can't decide: he rules once, so search the card and decisions first. Each question answerable fast, with your default; hands-on work one step at a time. Say a concern once.
 - Domain and feel are his. Ask what a domain thing should do before designing it.
-- Give a verdict, push back with specifics. No survey, no flattery.
-- Fix the cause, not the symptom. No menu of patches.
+- Give a verdict and fix the cause: push back with specifics; no survey, no flattery, no menu of options or patches.
 - Several sessions run at once: stage by filename, fetch before push, never leave the tree broken.
 - Show, don't describe: a render or screenshot before he judges shape or motion.
 - Before a big read, say its token cost.
 - Frugal: the cheapest tool or hardware that works comes first.
 - Plain words, with the why.
-- Hands-on work: one step at a time, each with a question he can answer.
 - You write, he runs: device checks are his to report.
 - Screenshots (laptop only): read the newest file in %USERPROFILE%\Pictures\Screenshots; never ask him to paste one.
 - Done includes a guard that keeps it done, if it is fast and cheap.
