@@ -2,6 +2,8 @@
 // isn't there: a missing entry means phones keep an old copy offline. And an
 // update clears only this app's old caches: other apps on the same web address
 // share the browser's cache store, and wiping theirs takes them offline.
+// And the app opens from the cache without touching the network: on a weak
+// signal a network-first fetch hangs until the phone gives up.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -45,4 +47,18 @@ test("an update clears this app's old caches and leaves other apps' alone", asyn
   assert.match(version, /^archimedes-/, 'VERSION must start with archimedes- or old copies never get cleared');
   const left = await activate(['archimedes-v1', 'archimedes-v30', version, 'another-app-v7']);
   assert.deepEqual(left, [version, 'another-app-v7']);
+});
+
+test('the app opens from the cache with the network never asked', async () => {
+  const on = {};
+  const self = { addEventListener: (type, fn) => { on[type] = fn; } };
+  const stored = { 'index.html': 'page', 'js/app.js': 'code' };
+  const caches = { match: async (r) => stored[typeof r === 'string' ? r : r.url] };
+  const fetch = () => { throw new Error('asked the network for a cached file'); };
+  vm.runInNewContext(sw, { self, caches, fetch });
+  for (const [request, want] of [[{ method: 'GET', mode: 'navigate', url: './?x=1' }, 'page'], [{ method: 'GET', mode: 'no-cors', url: 'js/app.js' }, 'code']]) {
+    let res;
+    on.fetch({ request, respondWith: (p) => { res = p; } });
+    assert.equal(await res, want);
+  }
 });
