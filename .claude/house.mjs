@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { caps, hisWords, limits, secrets } from './laws.mjs'; // B8's raises, B10 and B11, beside this file for its line limit
 
-const KIT = 'house v7';
+const KIT = 'house v7.1';
 const DIGEST = 3000, NEXT = 1500, METER = 300000; // the digest's own output caps and the context meter; never rules
 const PROSE = /\.(md|txt|markdown|rst)$/i;
 const TEXT = /\.(md|txt|markdown|rst|js|mjs|cjs|json|html?|css|ya?ml|sh|csv|svg|xml|webmanifest)$|(^|\/)[^./]+$/i;
@@ -525,6 +525,14 @@ function gate() {
       if (seen.has(f.key)) continue;
       seen.add(f.key); say(show(f)); block = true;
     }
+  }
+  // Git names the branch again when it sends, after this hook (over https), so a commit made while Checks ran would leave
+  // unjudged (Starfleet, 2027-01-01). Last, so only the moment between here and the send is left.
+  for (const [ref, sha] of refs) {
+    const at = git(root, 'rev-parse', '--verify', '-q', ref);
+    if (at === sha) continue;
+    say(`the Cooler: ${ref} moved while this push was checked: ${sha.slice(0, 7)} was judged, it is ${at ? `at ${at.slice(0, 7)}` : 'gone'} now → push again, and commit nothing there until it lands`);
+    block = true;
   }
   if (block) { say('the Cooler: push refused. Fix the lines above, commit, push again.'); say(overrule('push')); }
   process.exitCode = block ? 1 : 0;
