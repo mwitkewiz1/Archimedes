@@ -46,6 +46,6 @@ A card line `Borg skip: <folder/> <file>` keeps data folders and files that are 
    the attribution line the session gives you. If nothing needed moving, still mark the review:
    `git commit --allow-empty` with the subject `borg: reviewed growth, nothing to move` and a
    `Why:` line, so growth counts from here. Push as the card's `Push:` line says; night mode
-   follows house.md and never pushes main.
+   follows the night skill and never pushes main.
 
 8. **Reply in the temper** (house.md): what moved where, and anything that needs him.

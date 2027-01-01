@@ -15,7 +15,8 @@ Big growth is the Borg's job (skill borg), not this one; never trim to make room
    Protected lines move; they never vanish.
 
 3. **Rewrite your own `## Next` block** in `wip.md`: bold title, where it stopped and the next
-   step. Leave other jobs' blocks alone. Job finished: delete your block.
+   step. Keep the bold title short enough to say aloud: "go <title>" starts that block.
+   Leave other jobs' blocks alone. Job finished: delete your block.
 
 4. **Delete done items.** Finished Open items go (git keeps them). A Needs item he answered
    leaves once his answer is filed as a rule or row. An On the floor item leaves only on his

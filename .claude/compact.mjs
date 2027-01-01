@@ -1,4 +1,4 @@
-// .claude/compact.mjs: the PreCompact bookmark, kept beside house.mjs (which sits at his 600-line limit). house.mjs
+// .claude/compact.mjs: the PreCompact bookmark, kept beside house.mjs (which is near his 600-line limit). house.mjs
 // loads it in two modes: compact (PreCompact) calls save(), and the compact start prints bookmark() under the digest.
 // The file is per session and never committed (its folder ignores itself): only the same session reads it, straight
 // after its own compaction. save()'s return is instructions to the compaction summary. It never blocks a compaction.

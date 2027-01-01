@@ -1,13 +1,13 @@
-// .claude/laws.mjs: B8's raises and two of the Cooler's push laws, kept beside house.mjs (which sits at his 600-line limit). The Cooler
+// .claude/laws.mjs: B8's raises and two of the Cooler's push laws, kept beside house.mjs (which is near his 600-line limit). The Cooler
 // loads it; on its own it does nothing. Each takes the pushed tree L and its base B (as house.mjs reads them) and returns
 // findings in the Cooler's shape. Both judge only what this push adds, so a repo's old lines never trip them.
 //   B10 his tag, his words  a new unit tagged [matthew date] in the card, a rules file or decisions carries his quoted
-//       words, in the unit itself or in the message of a pushed commit that touched that file. House rule: "A card rule's
-//       matthew tag needs his quoted words". From BoltSense's dredd P6 (Amendment 15): his checker test planted a
+//       words, in the unit itself or in the message of a pushed commit that touched that file. House rule: the Cooler
+//       refuses "a new `[matthew date]` line without his quoted words". From a fleet repo's own checker: his test planted a
 //       [matthew 2026-11-14] line he never gave, and nothing in the kit noticed.
 //   B11 no secrets          a pushed file shaped like a signing key, certificate, provisioning profile or env file is
-//       refused; an encrypted copy (*.enc), a public key and an example env file are not. FantasySense-app's .gitignore
-//       block, as a law; BoltSense's .gitignore records one real .p8 exposure.
+//       refused; an encrypted copy (*.enc), a public key and an example env file are not. A fleet repo's .gitignore
+//       block, as a law.
 import { spawnSync } from 'node:child_process';
 
 const lf = s => String(s ?? '').replace(/\r\n/g, '\n');
@@ -61,7 +61,7 @@ export function secrets(B, L) {
 
 // B8's raises, read here for house.mjs's line limit. "- Owner raised: <file> to <n>" raises one file; a type ("*.py") or a
 // folder ("lab/") raises every file in it, to <n> or, with no number, with no limit. A card rule that says so in words
-// raises too: "Code files in `lab/` and `tools/` have no 600-line limit (owner raised). [confirmed 2026-11-01]" (BlenderLab).
+// raises too: "Code files in `lab/` and `tools/` have no 600-line limit (owner raised). [confirmed 2026-11-01]".
 // Either counts only with his tag, [matthew date] or [confirmed date]: a tagged line in his card is his ruling, so the kit
 // reads it as written and never asks for it again ("if it's in a file saying a thing I likely said it myself", 2026-11-29).
 const VENDOR = /(?:^|\/)(?:node_modules|vendor|third_?party|packages|library)\/|\.min\.js$/i;

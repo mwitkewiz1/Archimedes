@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { caps, hisWords, limits, secrets } from './laws.mjs'; // B8's raises, B10 and B11, beside this file for its line limit
 
-const KIT = 'house v6';
+const KIT = 'house v7';
 const DIGEST = 3000, NEXT = 1500, METER = 300000; // the digest's own output caps and the context meter; never rules
 const PROSE = /\.(md|txt|markdown|rst)$/i;
 const TEXT = /\.(md|txt|markdown|rst|js|mjs|cjs|json|html?|css|ya?ml|sh|csv|svg|xml|webmanifest)$|(^|\/)[^./]+$/i;
@@ -22,7 +22,7 @@ const KEBAB = '[a-z0-9]+(?:-[a-z0-9]+)*';
 const ALLOWED = new RegExp(`^(?:CLAUDE\\.md|README\\.md|wip\\.md|wip/${KEBAB}\\.md|docs/${KEBAB}\\.md|_[Aa]rchive/.+` +
   `|\\.claude/rules/${KEBAB}\\.md|\\.claude/skills/${KEBAB}/SKILL\\.md)$`);
 const BOARD = ['Next', 'Needs Matthew', 'On the floor', 'Open'];
-// "- Board: sections": the repo keeps its own board shape (headed sections; BoltSense's, ruled 2026-11-07), so the
+// "- Board: sections": the repo keeps its own board shape (headed sections, ruled 2026-11-07), so the
 // digest lists its headings and nothing checks it against BOARD. "- Historian: own" / "- Librarian: own": the repo's Commit-check runs its own.
 const ownBoard = c => /^sections\b/i.test(c.board ?? ''), own = (c, k) => /^own\b/i.test(c[k] ?? '');
 const MODES = { start, prompt, compact, commit, cooler: gate, gate, check, prove };

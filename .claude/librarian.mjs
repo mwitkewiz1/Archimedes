@@ -4,7 +4,7 @@
 //   node .claude/librarian.mjs --commit <rev>  replay one commit against its parent
 //   node .claude/librarian.mjs --falsify       plant a disagreement over this repo's real docs and show it is caught
 //   add --json for findings a machine can read (the self test uses it)
-// From BoltSense's Tools/Python/librarian.py. His words, 2026-11-14: "The historian doc to doc check would add too much to
+// From a fleet repo's own librarian. His words, 2026-11-14: "The historian doc to doc check would add too much to
 // the historian itself, my recommendation is adding another too. The librarian.py - I had a suspicion that nothing was
 // checking document agreements." The Historian starts from a code diff, so a commit that changes only a doc gave it nothing.
 // One signal:
