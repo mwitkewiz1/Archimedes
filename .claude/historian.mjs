@@ -3,12 +3,12 @@
 //   node .claude/historian.mjs                 the staged change (what the pre-commit hook runs)
 //   node .claude/historian.mjs --commit <rev>  replay one commit against its parent
 //   add --json for findings a machine can read (the self test uses it)
-// From BoltSense's Tools/Python/historian.py. Its audit found the failure was never noticing a change: it was finding
+// From a fleet repo's own historian. Its audit found the failure was never noticing a change: it was finding
 // the sibling sentence that still named the same token. So this is a commit-time sibling search, not a second judge.
 // Given a diff, it finds live doc lines that still name what the diff changed:
 //   VANISHED  a code name the diff removed exists nowhere in code any more
 //   VALUE     a value changed, and a live line names the field beside the OLD value
-// BoltSense's VERBATIM, ABSENCE, CONCEPT and HUNK signals aren't here: each there was paid for by a row in its casebook.
+// That repo's VERBATIM, ABSENCE, CONCEPT and HUNK signals aren't here: each there was paid for by a row in its casebook.
 // It can't see a statement that was never true, or one that needs judgment; those need a person.
 // It works with the Cooler and the Borg and reads neither's output; his words on its source and Dredd: "they should work
 // together on items not flag against each other". A finding lasts one commit: it comes from the diff, so nothing stays lit.
@@ -74,7 +74,7 @@ function stillInCode(rev, tokens) {
   return found;
 }
 // Shaped like a name someone chose: keeps `returnHole`, `old_value` and `BIG_LIMIT`; drops `screen` and `AROUND`, which are
-// English first, the second as emphasis in a doc (seen on BoltSense's commits).
+// English first, the second as emphasis in a doc (seen on a fleet repo's commits).
 const isSymbol = t => t.length >= 6 && /[a-z0-9][A-Z]|[A-Za-z0-9]_[A-Za-z]|^_[a-z]/.test(t);
 const wordRe = t => new RegExp(`(?<![A-Za-z0-9_])${esc(t)}(?![A-Za-z0-9_])`, 'g');
 const inStrike = (text, at) => [...text.matchAll(/~~.*?~~/g)].some(m => m.index <= at && at < m.index + m[0].length);

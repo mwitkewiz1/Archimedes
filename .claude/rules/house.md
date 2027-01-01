@@ -1,6 +1,6 @@
 # House rules
 
-The same in all of Matthew's repos. Repo rules are in the card, CLAUDE.md.
+The same in every kit repo. Repo rules are in the card, CLAUDE.md.
 
 ## Where each note goes
 | Kind | Home | Exit |

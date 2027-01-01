@@ -89,7 +89,7 @@ export function prove() {
     const ask = /^- Ask before[^\n]*\n {2}[^\n]*\n/m.exec(CARD)[0], gone = CARD.replace(ask, '');
     push('clean push passes', () => W('wip.md', R('wip.md').replace('Body line.', 'Body line, edited.')), true);
     push('B3 closed file set refuses', () => W('notes.md', 'A stray note.\n'), false, 'house: B3');
-    push('B3 _Archive/ is the archive too (BoltSense spells it so)', () => W('_Archive/2026-10-old.md', 'Old text.\n'), true);
+    push('B3 _Archive/ is the archive too (one fleet repo spells it so)', () => W('_Archive/2026-10-old.md', 'Old text.\n'), true);
     push('B4 area note frontmatter refuses', () => W('.claude/rules/scan.md', '---\npaths: src/**\n---\n# scan\n'), false, 'house: B4');
     push('B5 protected line refuses', () => W('CLAUDE.md', gone), false, 'house: B5');
     push('B5 moving the line to _archive/ passes', () => { W('CLAUDE.md', gone); W('_archive/2026-10-moved.md', ask.replace('\n  ', ' ')); }, true);
@@ -489,7 +489,7 @@ export function prove() {
         capped.includes('tools/feed.py: 900 lines, over 800') && bare.includes('tools/feed.py: 900 lines, over 600');
       return ok || `open: ${open} | capped: ${capped} | bare: ${bare}`;
     });
-    record('B8 a tagged card rule saying "no 600-line limit" lifts its folders as written (BlenderLab); untagged it lifts nothing', () => {
+    record('B8 a tagged card rule saying "no 600-line limit" lifts its folders as written; untagged it lifts nothing', () => {
       const py = n => Array.from({ length: n }, (_, i) => `x${i} = ${i}`).join('\n') + '\n', card0 = R('CLAUDE.md');
       const check = rule => {
         W('lab/core.py', py(765)); W('src/other.js', code(700)); W('CLAUDE.md', card0.replace('- Named:', `- ${rule}\n- Named:`));
